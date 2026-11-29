@@ -220,8 +220,21 @@ const getAvailableStoresHandler = async (req, res, next) => {
     const eligibleStores = evaluatedStores.filter((s) => s.isAvailable);
     const suggestedStore = eligibleStores.length > 0 ? eligibleStores[0] : null;
 
+    const nowUtc = new Date();
+    const istMs = nowUtc.getTime() + (5.5 * 60 * 60 * 1000);
+    const istDate = new Date(istMs);
+    const serverTimeIST = {
+      iso: nowUtc.toISOString(),
+      todayIST: istDate.toISOString().slice(0, 10),
+      hours: istDate.getUTCHours(),
+      minutes: istDate.getUTCMinutes(),
+      isNightAfter8PM: istDate.getUTCHours() >= 20 || (istDate.getUTCHours() === 19 && istDate.getUTCMinutes() >= 59),
+      isEarlyMorningBefore8AM: istDate.getUTCHours() < 8,
+    };
+
     return res.status(200).json({
       success: true,
+      serverTimeIST,
       count: evaluatedStores.length,
       eligibleCount: eligibleStores.length,
       stores: evaluatedStores,

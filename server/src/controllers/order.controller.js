@@ -297,43 +297,91 @@ const createOrder = async (req, res, next) => {
       }).catch(() => {});
     }
 
+    // ─── Authoritative Server-Side Scheduling Engine (Strict Server IST Time) ───
+    const nowComp = getISTDateComponents(nowUtc);
+    const isNightAfter8PM = nowComp.hours >= 20 || (nowComp.hours === 19 && nowComp.minutes >= 59);
+    const isEarlyMorningBefore8AM = nowComp.hours < 8;
+    const isSpecialClosedToday = Boolean(todaySchedule && todaySchedule.mode === 'closed');
     const isSpecialCutoffPassed = Boolean(
       todaySchedule &&
       (todaySchedule.mode === 'half_day' || todaySchedule.mode === 'custom_hours') &&
       todaySchedule.closeTime &&
       isPastSpecialCloseTime(todaySchedule.closeTime, nowUtc)
     );
-
-    const nowComp = getISTDateComponents(nowUtc);
-    const isNightAfter8PM = nowComp.hours >= 20 || (nowComp.hours === 19 && nowComp.minutes >= 59);
-    const isEarlyMorningBefore8AM = nowComp.hours < 8;
-
-    const isAfterHours = !isPickup && (
-      isAfter8PM(nowUtc) ||
-      isSpecialCutoffPassed ||
-      (deliverySlot && (deliverySlot.toLowerCase().includes('tomorrow') || deliverySlot.toLowerCase().includes('next-day') || deliverySlot.toLowerCase().includes('9:00 am') || deliverySlot.toLowerCase().includes('today by 09:00 am')))
+    const isBeforeSpecialOpen = Boolean(
+      todaySchedule &&
+      (todaySchedule.mode === 'late_opening' || todaySchedule.mode === 'custom_hours') &&
+      todaySchedule.openTime &&
+      isBeforeSpecialOpenTime(todaySchedule.openTime, nowUtc)
     );
 
     let resolvedDeliverySlot;
+    let isNextDayOrder = false;
+
     if (isPickup) {
       resolvedDeliverySlot = 'Store Pickup (Counter Takeaway)';
-    } else if (isSpecialCutoffPassed || (todaySchedule && todaySchedule.mode === 'closed')) {
+      isNextDayOrder = false;
+    } else if (isSpecialClosedToday) {
+      // Scenario 1: Holiday / Store Closed All Day -> Scheduled Tomorrow 9:00 AM
       resolvedDeliverySlot = 'Next-Day Delivery: Tomorrow by 09:00 AM';
+      isNextDayOrder = true;
+    } else if (isSpecialCutoffPassed) {
+      // Scenario 2: Half Day / Custom Cutoff Passed -> Scheduled Tomorrow 9:00 AM
+      resolvedDeliverySlot = 'Next-Day Delivery: Tomorrow by 09:00 AM';
+      isNextDayOrder = true;
     } else if (isNightAfter8PM) {
+      // Scenario 3: Regular Night After 8:00 PM Closing -> Scheduled Tomorrow 9:00 AM
       resolvedDeliverySlot = 'Next-Day Delivery: Tomorrow by 09:00 AM';
+      isNextDayOrder = true;
     } else if (isEarlyMorningBefore8AM) {
+      // Scenario 4: Early Morning Before 8:00 AM Opening -> Scheduled Today 9:00 AM
       resolvedDeliverySlot = 'Morning Delivery: Today by 09:00 AM';
-    } else if (isAfterHours) {
-      resolvedDeliverySlot = deliverySlot && deliverySlot.toLowerCase().includes('today')
-        ? 'Morning Delivery: Today by 09:00 AM'
-        : 'Next-Day Delivery: Tomorrow by 09:00 AM';
+      isNextDayOrder = false;
+    } else if (isBeforeSpecialOpen) {
+      // Scenario 5: Before Late Opening Time Today
+      const openTimeFormatted = todaySchedule.openTime || '12:00';
+      resolvedDeliverySlot = `Delivering Today After ${openTimeFormatted}`;
+      isNextDayOrder = false;
     } else {
-      resolvedDeliverySlot = deliverySlot || '90 Mins Express Delivery';
+      // Scenario 6: Regular Daytime Operational Hours (08:00 AM - 07:59 PM IST)
+      // Strictly daytime! Stale client strings like "Tomorrow" or "Next-Day" are strictly ignored.
+      isNextDayOrder = false;
+      const rawSlot = String(deliverySlot || '').toLowerCase().trim();
+
+      if (rawSlot.includes('custom') || rawSlot.includes('slot')) {
+        // Validate that requested custom slot is strictly in the future today
+        const customMatch = rawSlot.match(/(\d{1,2}):(\d{2})\s*(am|pm)/i);
+        let isValidFutureCustomSlot = false;
+        if (customMatch) {
+          let slotH = parseInt(customMatch[1], 10);
+          const slotM = parseInt(customMatch[2], 10);
+          const slotAmpm = customMatch[3].toLowerCase();
+          if (slotAmpm === 'pm' && slotH < 12) slotH += 12;
+          if (slotAmpm === 'am' && slotH === 12) slotH = 0;
+          const currentMinutes = nowComp.hours * 60 + nowComp.minutes;
+          const slotMinutes = slotH * 60 + slotM;
+          if (slotMinutes > currentMinutes) {
+            isValidFutureCustomSlot = true;
+          }
+        }
+        if (isValidFutureCustomSlot) {
+          resolvedDeliverySlot = deliverySlot;
+        } else {
+          // If custom slot already passed, auto-fallback to 90 min immediate
+          resolvedDeliverySlot = '90 Min Delivery';
+        }
+      } else if (rawSlot.includes('60 min') || rawSlot.includes('express')) {
+        resolvedDeliverySlot = 'Express Delivery (60 min)';
+      } else {
+        resolvedDeliverySlot = '90 Min Delivery';
+      }
     }
 
+    const isAfterHours = !isPickup && (isNightAfter8PM || isEarlyMorningBefore8AM || isSpecialClosedToday || isSpecialCutoffPassed);
+
     const isExpressSlot = !isPickup && !isAfterHours && Boolean(
-      (deliverySlot && deliverySlot.toLowerCase().includes('60 min')) ||
-      (deliverySlot && deliverySlot.toLowerCase().includes('express (60'))
+      (resolvedDeliverySlot && resolvedDeliverySlot.toLowerCase().includes('60 min')) ||
+      (resolvedDeliverySlot && resolvedDeliverySlot.toLowerCase().includes('express'))
     );
     const freeThreshold = typeof storeDoc?.freeDeliveryThreshold === 'number' ? storeDoc.freeDeliveryThreshold : 399;
     const storeDeliveryFee = typeof storeDoc?.standardDeliveryFee === 'number' ? storeDoc.standardDeliveryFee : 40;
@@ -367,9 +415,13 @@ const createOrder = async (req, res, next) => {
     // Dynamic initial ETA calculation
     const prepMinutes = Number(req.body.prepTimeMinutes) || 25;
     const initialTransit = isPickup ? 0 : 15;
-    const targetDeliveryDateObj = isAfterHours
-      ? calculateNextDay9AM(nowUtc)
-      : calculateTargetDeliveryTime(nowUtc, prepMinutes, initialTransit, resolvedDeliverySlot, todaySchedule);
+    const targetDeliveryDateObj = isPickup
+      ? calculateTargetDeliveryTime(nowUtc, prepMinutes, 0, resolvedDeliverySlot, todaySchedule)
+      : (isNextDayOrder
+          ? calculateNextDay9AM(nowUtc, true)
+          : (isEarlyMorningBefore8AM
+              ? calculateNextDay9AM(nowUtc, false)
+              : calculateTargetDeliveryTime(nowUtc, prepMinutes, initialTransit, resolvedDeliverySlot, todaySchedule)));
     const targetDelivery = targetDeliveryDateObj.toISOString();
 
     // IST date string (YYYY-MM-DD) for date filtering in store admin
@@ -484,7 +536,7 @@ const createOrder = async (req, res, next) => {
       coupon: verifiedCouponSnapshot,
       storeId: resolvedStoreId,
       storeName: resolvedStoreName,
-      isNextDayOrder: Boolean(isNightAfter8PM || isSpecialCutoffPassed || (todaySchedule && todaySchedule.mode === 'closed')),
+      isNextDayOrder: Boolean(isNextDayOrder),
       scheduledDeliveryDate,
       deliverySlot: resolvedDeliverySlot,
       fulfillmentType: resolvedFulfillmentType,

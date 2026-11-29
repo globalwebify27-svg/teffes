@@ -61,16 +61,21 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
   bool _showStorePickerInDelivery = false;
   bool _isLoadingStores = false;
 
+  DateTime _getISTNow() {
+    final nowUtc = DateTime.now().toUtc();
+    return nowUtc.add(const Duration(hours: 5, minutes: 30));
+  }
+
   bool _isNightAfter8PM() {
-    final now = DateTime.now();
-    final hour = now.hour;
-    final minute = now.minute;
+    final ist = _getISTNow();
+    final hour = ist.hour;
+    final minute = ist.minute;
     return hour >= 20 || (hour == 19 && minute >= 59);
   }
 
   bool _isEarlyMorningBefore8AM() {
-    final now = DateTime.now();
-    return now.hour < 8;
+    final ist = _getISTNow();
+    return ist.hour < 8;
   }
 
   bool _isAfter8PM() {

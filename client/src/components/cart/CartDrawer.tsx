@@ -631,25 +631,29 @@ export default function CartDrawer() {
     isPastSpecialClose()
   );
 
-  // Helper to get current IST time
-  const getISTNow = () => {
+  // Authoritative IST time components (UTC+5:30) independent of device timezone
+  const getISTComponents = () => {
     const now = new Date();
-    const istOffsetMs = 5.5 * 60 * 60 * 1000;
-    return new Date(now.getTime() + (now.getTimezoneOffset() * 60000) + istOffsetMs);
+    const ist = new Date(now.getTime() + 5.5 * 60 * 60 * 1000);
+    return {
+      year: ist.getUTCFullYear(),
+      month: ist.getUTCMonth(),
+      date: ist.getUTCDate(),
+      hours: ist.getUTCHours(),
+      minutes: ist.getUTCMinutes(),
+    };
   };
 
-  // Night after 8:00 PM closing (20:00 to 23:59) -> Delivery TOMORROW by 9:00 AM
+  // Night after 8:00 PM closing (20:00 to 23:59 IST) -> Delivery TOMORROW by 9:00 AM
   const isNightAfter8PM = () => {
-    const ist = getISTNow();
-    const hour = ist.getHours();
-    const minute = ist.getMinutes();
-    return hour >= 20 || (hour === 19 && minute >= 59);
+    const comp = getISTComponents();
+    return comp.hours >= 20 || (comp.hours === 19 && comp.minutes >= 59);
   };
 
-  // Early morning before 8:00 AM opening (00:00 to 07:59) -> Delivery TODAY by 9:00 AM
+  // Early morning before 8:00 AM opening (00:00 to 07:59 IST) -> Delivery TODAY by 9:00 AM
   const isEarlyMorningBefore8AM = () => {
-    const ist = getISTNow();
-    return ist.getHours() < 8;
+    const comp = getISTComponents();
+    return comp.hours < 8;
   };
 
   // Check if current time in IST is outside standard hours (after 7:59 PM or before 8:00 AM)

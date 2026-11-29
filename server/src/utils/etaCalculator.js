@@ -140,23 +140,21 @@ function calculateSpecialOpenDeliveryTime(openTimeStr, date = new Date()) {
 
 /**
  * Calculates the initial target delivery timestamp when order is placed.
- * If after 7:59 PM or if deliverySlot is for next day or after special cutoff, sets to tomorrow 9:00 AM.
- * If placed before late opening, schedules at store opening time + 90 min.
- * Otherwise targetDeliveryTime = Placed Time + 90 min (standard, never less than 90 min before rider allotment).
- * If express 60-min slot is selected, targetDeliveryTime = Placed Time + 60 min.
+ * Evaluates special schedules, operating hours (8:00 AM - 8:00 PM IST), and custom slots.
+ * Standard delivery target = Placed Time + 90 min (never less than 90 min before rider allotment).
+ * Express 60-min slot target = Placed Time + 60 min.
  */
 function calculateTargetDeliveryTime(placedAt = new Date(), prepTimeMinutes = 25, transitMinutes = 15, deliverySlot = '', specialSchedule = null) {
   const slotStr = String(deliverySlot || '').toLowerCase();
-  const isGenericNextDay = isAfter8PM(placedAt) || slotStr.includes('tomorrow') || slotStr.includes('next-day') || slotStr.includes('9:00 am');
 
   // Check special schedule rules if active for today
   if (specialSchedule) {
     if (specialSchedule.mode === 'closed') {
-      return calculateNextDay9AM(placedAt);
+      return calculateNextDay9AM(placedAt, true);
     }
     if ((specialSchedule.mode === 'half_day' || specialSchedule.mode === 'custom_hours') && specialSchedule.closeTime) {
       if (isPastSpecialCloseTime(specialSchedule.closeTime, placedAt)) {
-        return calculateNextDay9AM(placedAt);
+        return calculateNextDay9AM(placedAt, true);
       }
     }
     if ((specialSchedule.mode === 'late_opening' || specialSchedule.mode === 'custom_hours') && specialSchedule.openTime) {
@@ -166,9 +164,38 @@ function calculateTargetDeliveryTime(placedAt = new Date(), prepTimeMinutes = 25
     }
   }
 
-  if (isGenericNextDay) {
-    return calculateNextDay9AM(placedAt);
+  // Pure time-based check using authoritative IST components
+  const comp = getISTDateComponents(placedAt);
+  const isNightAfter8PM = comp.hours >= 20 || (comp.hours === 19 && comp.minutes >= 59);
+  const isEarlyMorningBefore8AM = comp.hours < 8;
+
+  if (isNightAfter8PM) {
+    return calculateNextDay9AM(placedAt, true);
   }
+  if (isEarlyMorningBefore8AM) {
+    return calculateNextDay9AM(placedAt, false);
+  }
+
+  // Daytime (08:00 AM - 07:59 PM):
+  // Check if a specific valid custom slot was selected (e.g. "Custom Delivery: 01:00 PM - 02:00 PM")
+  if (slotStr.includes('custom delivery') || slotStr.includes('custom')) {
+    const customMatch = slotStr.match(/(\d{1,2}):(\d{2})\s*(am|pm)/i);
+    if (customMatch) {
+      let slotH = parseInt(customMatch[1], 10);
+      const slotM = parseInt(customMatch[2], 10);
+      const slotAmpm = customMatch[3].toLowerCase();
+      if (slotAmpm === 'pm' && slotH < 12) slotH += 12;
+      if (slotAmpm === 'am' && slotH === 12) slotH = 0;
+      const currentMinutes = comp.hours * 60 + comp.minutes;
+      const slotMinutes = slotH * 60 + slotM;
+      if (slotMinutes > currentMinutes) {
+        // Target is the slot start time today
+        const slotDateIST = new Date(Date.UTC(comp.year, comp.month, comp.date, slotH, slotM, 0, 0));
+        return new Date(slotDateIST.getTime() - (5.5 * 60 * 60 * 1000));
+      }
+    }
+  }
+
   const baseTime = new Date(placedAt).getTime();
   const isExpress = slotStr.includes('60 min') || slotStr.includes('express');
   const durationMinutes = isExpress ? 60 : 90; // Never less than 90 mins for standard delivery
