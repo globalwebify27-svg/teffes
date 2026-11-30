@@ -350,7 +350,7 @@ export default function CustomerOrderHistoryModal({
 
                       {/* Customer Instruction if present */}
                       {(o.deliveryInstruction || o.customer?.deliveryInstruction || o.instruction || o.specialInstructions) && (
-                        <div className="mt-2 bg-[#fffbeb] border border-[#fde68a] rounded-lg p-2 text-xs flex items-start gap-1.5 w-full shadow-[0_1px_2px_rgba(180,83,9,0.05)]">
+                        <div className="mt-2 bg-[#fffbeb] border border-[#fde68a] rounded-lg p-2 text-xs flex items-start gap-1.5 w-fit max-w-full shadow-[0_1px_2px_rgba(180,83,9,0.05)]">
                           <span className="material-symbols-outlined text-[15px] text-amber-700 flex-shrink-0 mt-0.5">edit_note</span>
                           <div className="flex-1 min-w-0 break-words whitespace-normal leading-relaxed">
                             <span className="font-extrabold text-[#78350f]">Customer Instruction: </span>
