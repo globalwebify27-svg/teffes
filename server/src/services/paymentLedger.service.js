@@ -93,12 +93,12 @@ const normalizeOrderForPayment = (order) => {
   const normStatus = normalizePaymentStatus(order);
 
   // Compute subtotal safely
-  let subtotal = Number(order.subtotal);
+  let subtotal = Number(order.subtotal || order.itemsSubtotal);
   if (isNaN(subtotal) || subtotal <= 0) {
     if (Array.isArray(order.items) && order.items.length > 0) {
       subtotal = order.items.reduce((sum, it) => sum + (Number(it.price) || 0) * (Number(it.quantity) || 1), 0);
     } else {
-      subtotal = Number(order.totalAmount) || 0;
+      subtotal = Number(order.totalAmount || order.amount) || 0;
     }
   }
 
@@ -118,6 +118,10 @@ const normalizeOrderForPayment = (order) => {
       }))
     : [];
 
+  const tipVal = Number(order.tip || order.tipAmount || 0);
+  const discountVal = Number(order.discount || order.discountAmount || 0);
+  const totalVal = Number(order.totalAmount || order.amount || 0);
+
   return {
     id: order.orderId || order.id,
     orderId: order.orderId || order.id,
@@ -136,9 +140,12 @@ const normalizeOrderForPayment = (order) => {
     subtotal: Math.round(subtotal),
     deliveryFee: Number(order.deliveryFee) || 0,
     rainSurgeFee: Number(order.rainSurgeFee) || 0,
-    tip: Number(order.tip) || Number(order.tipAmount) || 0,
-    discount: Number(order.discount) || Number(order.discountAmount) || 0,
-    totalAmount: Number(order.totalAmount) || 0,
+    tip: tipVal,
+    tipAmount: tipVal,
+    discount: discountVal,
+    discountAmount: discountVal,
+    totalAmount: totalVal,
+    amount: totalVal,
     paymentMethod: order.paymentMethod || 'Cash on Delivery',
     normalizedMethod: normMethod,
     paymentStatus: normStatus,

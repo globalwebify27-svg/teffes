@@ -25,7 +25,9 @@ export interface PaymentOrderRecord {
   deliveryFee: number;
   rainSurgeFee: number;
   tip: number;
+  tipAmount?: number;
   discount: number;
+  discountAmount?: number;
   totalAmount: number;
   paymentMethod: string;
   normalizedMethod: "COD" | "Online" | "Wallet" | string;
@@ -275,6 +277,13 @@ export default function PaymentsLedgerTab({ isSuperAdmin = false }: PaymentsLedg
     setSelectedReceiptOrder({
       ...order,
       amount: order.totalAmount,
+      totalAmount: order.totalAmount,
+      tipAmount: order.tipAmount ?? order.tip,
+      tip: order.tip,
+      discountAmount: order.discountAmount ?? order.discount,
+      discount: order.discount,
+      rainSurgeFee: order.rainSurgeFee,
+      deliveryFee: order.deliveryFee,
       customer: {
         name: order.customerName,
         phone: order.customerPhone,
@@ -649,9 +658,17 @@ export default function PaymentsLedgerTab({ isSuperAdmin = false }: PaymentsLedg
                           <div className="text-[11px] text-[#44403c]">
                             Items Subtotal: <span className="font-semibold text-[#1c1917]">₹{o.subtotal}</span>
                           </div>
-                          <div className="text-[10px] text-[#78716c] mt-0.5 flex items-center gap-2">
+                          <div className="text-[10px] text-[#78716c] mt-0.5 flex items-center gap-2 flex-wrap">
                             <span>Delivery: {o.deliveryFee > 0 ? `₹${o.deliveryFee}` : "Free"}</span>
-                            {o.discount > 0 && <span className="text-[#15803d]">Discount: -₹{o.discount}</span>}
+                            {(o.tip > 0 || (o.tipAmount && o.tipAmount > 0)) && (
+                              <span className="text-[#1d4ed8] font-semibold">Tip: +₹{o.tip || o.tipAmount}</span>
+                            )}
+                            {o.rainSurgeFee > 0 && (
+                              <span className="text-[#d97706] font-semibold">Rain: +₹{o.rainSurgeFee}</span>
+                            )}
+                            {o.discount > 0 && (
+                              <span className="text-[#15803d] font-semibold">Discount: -₹{o.discount}</span>
+                            )}
                           </div>
                         </td>
 
@@ -766,6 +783,21 @@ export default function PaymentsLedgerTab({ isSuperAdmin = false }: PaymentsLedg
                       <div className="font-bold text-[#1c1917]">{o.customerName}</div>
                       <div className="font-mono text-[#57534e] mt-0.5">{o.customerPhone}</div>
                       <div className="text-[11px] text-[#78716c] mt-0.5 line-clamp-1">{o.shippingAddress}</div>
+                    </div>
+
+                    {/* Bill Breakdown on Mobile */}
+                    <div className="text-xs bg-[#fafaf9] p-2 rounded-lg border border-[#ede8e0] flex items-center justify-between flex-wrap gap-1 text-[#78716c]">
+                      <span>Items: <strong className="text-[#1c1917]">₹{o.subtotal}</strong></span>
+                      <span>Delivery: <strong className="text-[#1c1917]">{o.deliveryFee > 0 ? `₹${o.deliveryFee}` : "Free"}</strong></span>
+                      {(o.tip > 0 || (o.tipAmount && o.tipAmount > 0)) && (
+                        <span className="text-[#1d4ed8] font-bold">Tip: +₹{o.tip || o.tipAmount}</span>
+                      )}
+                      {o.rainSurgeFee > 0 && (
+                        <span className="text-[#d97706] font-bold">Rain: +₹{o.rainSurgeFee}</span>
+                      )}
+                      {o.discount > 0 && (
+                        <span className="text-[#15803d] font-bold">Disc: -₹{o.discount}</span>
+                      )}
                     </div>
 
                     {/* Method & Status Badges */}

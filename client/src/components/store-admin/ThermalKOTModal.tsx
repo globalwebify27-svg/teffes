@@ -151,11 +151,12 @@ export default function ThermalKOTModal({ order, onClose }: ThermalKOTModalProps
   const discount = Number(order.discountAmount || order.manualDiscount || (catalogSubtotal > billedSubtotal ? catalogSubtotal - billedSubtotal : 0));
   const subtotal = discount > 0 ? (order.originalSubtotal || catalogSubtotal) : billedSubtotal;
   const deliveryFee = order.deliveryFee != null ? order.deliveryFee : isPickup ? 0 : 35;
-  const isPaid =
-    order.paymentStatus?.toLowerCase() === "paid" ||
-    order.paymentMethod?.toLowerCase().includes("online") ||
-    order.paymentMethod?.toLowerCase().includes("razorpay") ||
-    order.paymentMethod?.toLowerCase().includes("upi");
+  const tipVal = Number(order.tipAmount ?? (order as any).tip ?? 0);
+  const rainVal = Number((order as any).rainSurgeFee ?? (order as any).rainFee ?? 0);
+  const isCod = /cod|cash/i.test(order.paymentMethod || "");
+  const isWallet = /wallet/i.test(order.paymentMethod || "");
+  const isOnline = !isCod && !isWallet;
+  const isFullyPaid = order.paymentStatus?.toLowerCase() === "paid";
   const slotDisplay = getSlotDisplay(order);
 
   const handlePrint = () => {
@@ -382,8 +383,11 @@ export default function ThermalKOTModal({ order, onClose }: ThermalKOTModalProps
                 {!isPickup && (
                   <div style={row}><span>Delivery:</span><span style={nowrap}>Rs.{Number(deliveryFee).toFixed(2)}</span></div>
                 )}
-                {order.tipAmount != null && order.tipAmount > 0 && (
-                  <div style={row}><span>Rider Tip:</span><span style={nowrap}>Rs.{Number(order.tipAmount).toFixed(2)}</span></div>
+                {rainVal > 0 && (
+                  <div style={row}><span>Rain Surge:</span><span style={nowrap}>Rs.{rainVal.toFixed(2)}</span></div>
+                )}
+                {tipVal > 0 && (
+                  <div style={row}><span>Rider Tip:</span><span style={nowrap}>Rs.{tipVal.toFixed(2)}</span></div>
                 )}
                 <div style={{ ...row, fontWeight: 900, fontSize: `${F.total}px`, paddingTop: "4px", borderTop: "2px dashed #000", marginTop: "4px" }}>
                   <span>TOTAL:</span>
@@ -400,14 +404,20 @@ export default function ThermalKOTModal({ order, onClose }: ThermalKOTModalProps
                   </div>
                 )}
                 <div style={{ fontWeight: 900, fontSize: `${F.name}px` }}>
-                  PAYMENT: {isPaid ? "PAID ONLINE" : "CASH ON DELIVERY (COD)"}
+                  PAYMENT: {isCod ? "CASH ON DELIVERY (COD)" : isWallet ? "TEFFE WALLET" : "PAID ONLINE"}
                 </div>
                 <div style={{ fontWeight: 700, marginTop: "2px", wordBreak: "break-word" }}>
-                  {isPaid
-                    ? (order.additionalAmountDue ?? 0) > 0
-                      ? `Online Paid: Rs.${order.originalAmount || order.amount - (order.additionalAmountDue || 0)} · COLLECT Rs.${order.additionalAmountDue} EXTRA`
-                      : `Paid via ${order.paymentMethod || "Online"} · Collect Rs.0`
-                    : `Collect Rs.${order.amount} in cash from customer`}
+                  {isCod ? (
+                    isFullyPaid
+                      ? `Paid via Cash on Delivery (Collected) · Collect Rs.0`
+                      : `Collect Rs.${Number(order.amount ?? order.totalAmount ?? 0).toFixed(2)} in cash from customer`
+                  ) : isWallet ? (
+                    `Paid via TeFFe Wallet · Collect Rs.0`
+                  ) : (order.additionalAmountDue ?? 0) > 0 ? (
+                    `Online Paid: Rs.${order.originalAmount || (Number(order.amount ?? order.totalAmount ?? 0) - (order.additionalAmountDue || 0))} · COLLECT Rs.${order.additionalAmountDue} EXTRA`
+                  ) : (
+                    `Paid via ${order.paymentMethod || "Online"} · Collect Rs.0`
+                  )}
                 </div>
               </div>
 
