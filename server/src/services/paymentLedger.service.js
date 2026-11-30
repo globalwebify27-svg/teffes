@@ -14,7 +14,7 @@ const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 const normalizePaymentMethod = (method) => {
   const m = String(method || '').toLowerCase().trim();
   if (m.includes('wallet')) return 'Wallet';
-  if (m.includes('online') || m.includes('payu') || m.includes('card') || m.includes('upi') || m.includes('netbanking')) {
+  if (m.includes('online') || m.includes('payu') || m.includes('card') || m.includes('upi') || m.includes('netbanking') || m.includes('prepaid')) {
     return 'Online';
   }
   if (m.includes('cod') || m.includes('cash')) return 'COD';

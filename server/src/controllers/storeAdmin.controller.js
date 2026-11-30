@@ -2514,8 +2514,7 @@ const getStorePayments = async (req, res, next) => {
       limit = 25,
     } = req.query || {};
 
-    let allStoreOrders = await getStoreOrders(storeId);
-    allStoreOrders = allStoreOrders.filter((o) => !o.isMigrated);
+    let allStoreOrders = await getStoreOrders(storeId, null, { includeMigrated: true });
 
     const result = filterAndAggregatePayments({
       orders: allStoreOrders,
@@ -2554,8 +2553,7 @@ const exportStorePayments = async (req, res, next) => {
       search,
     } = req.query || {};
 
-    let allStoreOrders = await getStoreOrders(storeId);
-    allStoreOrders = allStoreOrders.filter((o) => !o.isMigrated);
+    let allStoreOrders = await getStoreOrders(storeId, null, { includeMigrated: true });
 
     const result = filterAndAggregatePayments({
       orders: allStoreOrders,

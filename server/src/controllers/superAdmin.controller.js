@@ -1448,11 +1448,10 @@ const getPlatformPayments = async (req, res, next) => {
 
     let rawOrders = [];
     if (storeId && storeId !== 'all') {
-      rawOrders = await getStoreOrders(storeId);
+      rawOrders = await getStoreOrders(storeId, null, { includeMigrated: true });
     } else {
-      rawOrders = await getAllLiveOrders();
+      rawOrders = await getAllOrdersFS({ includeMigrated: true });
     }
-    rawOrders = rawOrders.filter((o) => !o.isMigrated);
 
     const result = filterAndAggregatePayments({
       orders: rawOrders,
@@ -1494,11 +1493,10 @@ const exportPlatformPayments = async (req, res, next) => {
 
     let rawOrders = [];
     if (storeId && storeId !== 'all') {
-      rawOrders = await getStoreOrders(storeId);
+      rawOrders = await getStoreOrders(storeId, null, { includeMigrated: true });
     } else {
-      rawOrders = await getAllLiveOrders();
+      rawOrders = await getAllOrdersFS({ includeMigrated: true });
     }
-    rawOrders = rawOrders.filter((o) => !o.isMigrated);
 
     const result = filterAndAggregatePayments({
       orders: rawOrders,
