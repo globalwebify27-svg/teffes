@@ -325,76 +325,113 @@ export default function PaymentsLedgerTab({ isSuperAdmin = false }: PaymentsLedg
       </div>
 
       {/* ─── Summary KPI Cards ──────────────────────────────────────────────── */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
         {/* Gross Revenue */}
-        <div className="bg-white p-4 rounded-2xl border border-[#ede8e0] shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#78716c] uppercase tracking-wider">Gross Revenue</span>
-            <div className="w-8 h-8 rounded-lg bg-[#fef2f2] flex items-center justify-center text-[#941717]">
-              <span className="material-symbols-outlined text-[20px]">currency_rupee</span>
+        <div className="bg-white p-3 sm:p-4 rounded-2xl border border-[#ede8e0] shadow-xs overflow-hidden flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-1 min-w-0">
+            <span className="text-[10px] sm:text-xs font-semibold text-[#78716c] uppercase tracking-wider truncate">
+              Gross Revenue
+            </span>
+            <div className="w-6 h-6 sm:w-8 sm:h-8 rounded-lg bg-[#fef2f2] flex items-center justify-center text-[#941717] shrink-0">
+              <span className="material-symbols-outlined text-[15px] sm:text-[20px]">currency_rupee</span>
             </div>
           </div>
-          <div className="mt-2 flex items-baseline gap-1">
-            <span className="text-xl sm:text-2xl font-black text-[#1c1917]">
+          <div className="mt-1 sm:mt-2 flex items-baseline min-w-0 overflow-hidden">
+            <span
+              className="font-black text-[#1c1917] tracking-tight truncate leading-tight select-all"
+              style={{
+                fontSize: `clamp(0.85rem, 3.2vw, 1.45rem)`,
+              }}
+              title={`₹${kpis.grossRevenue.toLocaleString("en-IN")}`}
+            >
               ₹{kpis.grossRevenue.toLocaleString("en-IN")}
             </span>
           </div>
-          <div className="mt-1 text-[11px] text-[#15803d] font-semibold flex items-center gap-1">
-            <span className="material-symbols-outlined text-[13px]">check_circle</span>
-            <span>{kpis.paidCount} Paid Orders</span>
+          <div className="mt-1 text-[10px] sm:text-[11px] text-[#15803d] font-semibold flex items-center gap-1 truncate">
+            <span className="material-symbols-outlined text-[12px] sm:text-[13px] shrink-0">check_circle</span>
+            <span className="truncate">{kpis.paidCount} Paid Orders</span>
           </div>
         </div>
 
         {/* COD Cash Collected */}
-        <div className="bg-white p-4 rounded-2xl border border-[#ede8e0] shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#78716c] uppercase tracking-wider">COD (Cash)</span>
-            <div className="w-8 h-8 rounded-lg bg-[#eff6ff] flex items-center justify-center text-[#1d4ed8]">
-              <span className="material-symbols-outlined text-[20px]">payments</span>
+        <div className="bg-white p-3 sm:p-4 rounded-2xl border border-[#ede8e0] shadow-xs overflow-hidden flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-1 min-w-0">
+            <span className="text-[10px] sm:text-xs font-semibold text-[#78716c] uppercase tracking-wider truncate">
+              COD (Cash)
+            </span>
+            <div className="w-6 h-6 sm:w-8 sm:h-8 rounded-lg bg-[#eff6ff] flex items-center justify-center text-[#1d4ed8] shrink-0">
+              <span className="material-symbols-outlined text-[15px] sm:text-[20px]">payments</span>
             </div>
           </div>
-          <div className="mt-2 flex items-baseline gap-1">
-            <span className="text-xl sm:text-2xl font-black text-[#1c1917]">
+          <div className="mt-1 sm:mt-2 flex items-baseline min-w-0 overflow-hidden">
+            <span
+              className="font-black text-[#1c1917] tracking-tight truncate leading-tight select-all"
+              style={{
+                fontSize: `clamp(0.85rem, 3.2vw, 1.45rem)`,
+              }}
+              title={`₹${kpis.codRevenue.toLocaleString("en-IN")}`}
+            >
               ₹{kpis.codRevenue.toLocaleString("en-IN")}
             </span>
           </div>
-          <div className="mt-1 text-[11px] text-[#64748b] font-medium">Delivered & verified cash</div>
+          <div className="mt-1 text-[10px] sm:text-[11px] text-[#64748b] font-medium truncate" title="Delivered & verified cash">
+            Delivered & verified cash
+          </div>
         </div>
 
         {/* Online & Wallet Revenue */}
-        <div className="bg-white p-4 rounded-2xl border border-[#ede8e0] shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#78716c] uppercase tracking-wider">Online & Wallet</span>
-            <div className="w-8 h-8 rounded-lg bg-[#f0fdf4] flex items-center justify-center text-[#16a34a]">
-              <span className="material-symbols-outlined text-[20px]">credit_card</span>
+        <div className="bg-white p-3 sm:p-4 rounded-2xl border border-[#ede8e0] shadow-xs overflow-hidden flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-1 min-w-0">
+            <span className="text-[10px] sm:text-xs font-semibold text-[#78716c] uppercase tracking-wider truncate">
+              Online & Wallet
+            </span>
+            <div className="w-6 h-6 sm:w-8 sm:h-8 rounded-lg bg-[#f0fdf4] flex items-center justify-center text-[#16a34a] shrink-0">
+              <span className="material-symbols-outlined text-[15px] sm:text-[20px]">credit_card</span>
             </div>
           </div>
-          <div className="mt-2 flex items-baseline gap-1">
-            <span className="text-xl sm:text-2xl font-black text-[#1c1917]">
+          <div className="mt-1 sm:mt-2 flex items-baseline min-w-0 overflow-hidden">
+            <span
+              className="font-black text-[#1c1917] tracking-tight truncate leading-tight select-all"
+              style={{
+                fontSize: `clamp(0.85rem, 3.2vw, 1.45rem)`,
+              }}
+              title={`₹${(kpis.onlineRevenue + kpis.walletRevenue).toLocaleString("en-IN")}`}
+            >
               ₹{(kpis.onlineRevenue + kpis.walletRevenue).toLocaleString("en-IN")}
             </span>
           </div>
-          <div className="mt-1 text-[11px] text-[#64748b] font-medium">
-            PayU: ₹{kpis.onlineRevenue} | Wallet: ₹{kpis.walletRevenue}
+          <div
+            className="mt-1 text-[10px] sm:text-[11px] text-[#64748b] font-medium truncate"
+            title={`PayU: ₹${kpis.onlineRevenue.toLocaleString("en-IN")} | Wallet: ₹${kpis.walletRevenue.toLocaleString("en-IN")}`}
+          >
+            PayU: ₹{kpis.onlineRevenue.toLocaleString("en-IN")} · Wallet: ₹{kpis.walletRevenue.toLocaleString("en-IN")}
           </div>
         </div>
 
         {/* Pending Collection */}
-        <div className="bg-white p-4 rounded-2xl border border-[#ede8e0] shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#78716c] uppercase tracking-wider">Pending Collection</span>
-            <div className="w-8 h-8 rounded-lg bg-[#fffbeb] flex items-center justify-center text-[#d97706]">
-              <span className="material-symbols-outlined text-[20px]">pending_actions</span>
+        <div className="bg-white p-3 sm:p-4 rounded-2xl border border-[#ede8e0] shadow-xs overflow-hidden flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-1 min-w-0">
+            <span className="text-[10px] sm:text-xs font-semibold text-[#78716c] uppercase tracking-wider truncate">
+              Pending Collection
+            </span>
+            <div className="w-6 h-6 sm:w-8 sm:h-8 rounded-lg bg-[#fffbeb] flex items-center justify-center text-[#d97706] shrink-0">
+              <span className="material-symbols-outlined text-[15px] sm:text-[20px]">pending_actions</span>
             </div>
           </div>
-          <div className="mt-2 flex items-baseline gap-1">
-            <span className="text-xl sm:text-2xl font-black text-[#d97706]">
+          <div className="mt-1 sm:mt-2 flex items-baseline min-w-0 overflow-hidden">
+            <span
+              className="font-black text-[#d97706] tracking-tight truncate leading-tight select-all"
+              style={{
+                fontSize: `clamp(0.95rem, 3.6vw, 1.45rem)`,
+              }}
+              title={`₹${kpis.pendingAmount.toLocaleString("en-IN")}`}
+            >
               ₹{kpis.pendingAmount.toLocaleString("en-IN")}
             </span>
           </div>
-          <div className="mt-1 text-[11px] text-[#b45309] font-semibold flex items-center gap-1">
-            <span className="material-symbols-outlined text-[13px]">schedule</span>
-            <span>{kpis.pendingCount} orders in delivery</span>
+          <div className="mt-1 text-[10px] sm:text-[11px] text-[#b45309] font-semibold flex items-center gap-1 truncate">
+            <span className="material-symbols-outlined text-[12px] sm:text-[13px] shrink-0">schedule</span>
+            <span className="truncate">{kpis.pendingCount} orders in delivery</span>
           </div>
         </div>
       </div>
