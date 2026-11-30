@@ -28,6 +28,7 @@ import SuperAdminInventoryLogsTab from "@/components/super-admin/InventoryLogsTa
 import PromotionalPopupsTab from "@/components/super-admin/PromotionalPopupsTab";
 import Pagination from "@/components/common/Pagination";
 import PaymentsLedgerTab from "@/components/admin/PaymentsLedgerTab";
+import { OrderPriceBreakdownPills } from "@/app/store-admin/page";
 
 // ─── Icon helpers ──────────────────────────────────────────────────────────────
 const Icon = ({ emoji, size = "1.2rem" }: { emoji: string; size?: string }) => (
@@ -3791,7 +3792,10 @@ function OrdersTab() {
                     </td>
                     <td style={{ padding: "14px 16px", color: "#423b32" }}>{o.customer?.name} ({o.customer?.phone})</td>
                     <td style={{ padding: "14px 16px", color: "#423b32" }}>{o.storeName || o.storeId}</td>
-                    <td style={{ padding: "14px 16px", fontWeight: 700, color: "#941717" }}>₹{o.amount}</td>
+                    <td style={{ padding: "14px 16px", fontWeight: 700, color: "#941717" }}>
+                      <div>₹{o.amount}</div>
+                      <OrderPriceBreakdownPills order={o} align="left" />
+                    </td>
                     <td style={{ padding: "14px 16px", color: "#73695b", fontSize: "0.82rem" }}>
                       {o.deliverySlot || o.slot || "—"}
                     </td>

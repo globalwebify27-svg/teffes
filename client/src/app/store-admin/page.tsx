@@ -154,6 +154,202 @@ export const getOrderDisplayItems = (order: any): OrderDisplayItem[] => {
   return [];
 };
 
+// ─── Compact Order Price Variables Breakdown Pills ───────────────────────────
+export const OrderPriceBreakdownPills = ({ order, align = "right" }: { order: any; align?: "right" | "left" }) => {
+  if (!order) return null;
+
+  const items = Array.isArray(order.items) ? order.items : [];
+  const itemsSubtotal = Number(order.itemsSubtotal || order.subtotal) || 
+    items.reduce((sum: number, it: any) => sum + (Number(it.price) || 0) * (Number(it.quantity) || 1), 0) || 
+    Number(order.amount ?? order.totalAmount ?? 0);
+
+  const isPickup =
+    order.fulfillmentType === "pickup" ||
+    order.pickupMode === true ||
+    order.deliverySlot?.toLowerCase().includes("pickup") ||
+    order.customer?.address?.toLowerCase().includes("pickup");
+
+  const tipVal = Number(order.tipAmount ?? order.tip ?? 0);
+  const rainVal = Number(order.rainSurgeFee ?? order.rainFee ?? 0);
+
+  let deliveryFeeVal = 0;
+  if (!isPickup) {
+    if (order.deliveryFee != null && !isNaN(Number(order.deliveryFee))) {
+      deliveryFeeVal = Number(order.deliveryFee);
+    } else if (order.expressFee != null && !isNaN(Number(order.expressFee))) {
+      deliveryFeeVal = Number(order.expressFee);
+    }
+  }
+
+  const couponDiscount = Number(order.couponDiscount ?? (order.coupon?.discountAmount || 0));
+  const manualDiscount = Number(order.manualDiscount || 0);
+  const discountVal = Number(order.discountAmount || order.discount || (couponDiscount + manualDiscount) || 0);
+  const couponCode = order.couponCode || order.coupon?.code || null;
+  const isModified = Boolean(order.isModified || order.modificationReason);
+
+  const finalAmount = Number(order.amount ?? order.totalAmount ?? 0);
+  const hasModifiers = tipVal > 0 || rainVal > 0 || discountVal > 0 || deliveryFeeVal > 0 || (isPickup && itemsSubtotal !== finalAmount);
+
+  if (!hasModifiers) return null;
+
+  return (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: align === "right" ? "flex-end" : "flex-start",
+        flexWrap: "wrap",
+        gap: "4px",
+        marginTop: "4px",
+        maxWidth: align === "right" ? "300px" : "100%",
+        marginLeft: align === "right" ? "auto" : undefined,
+      }}
+    >
+      {/* Items Subtotal Base */}
+      <span
+        title={`Items Base Subtotal: ₹${itemsSubtotal}`}
+        style={{
+          fontSize: "0.68rem",
+          fontWeight: 600,
+          color: "#57534e",
+          background: "#f5f5f4",
+          border: "1px solid #e7e5e4",
+          borderRadius: "4px",
+          padding: "1px 5px",
+          whiteSpace: "nowrap",
+        }}
+      >
+        Items: <strong style={{ color: "#1c1917" }}>₹{itemsSubtotal}</strong>
+      </span>
+
+      {/* Delivery Fee */}
+      {!isPickup && (
+        deliveryFeeVal > 0 ? (
+          <span
+            title={`Delivery Fee: ₹${deliveryFeeVal}`}
+            style={{
+              fontSize: "0.68rem",
+              fontWeight: 700,
+              color: "#44403c",
+              background: "#f5f5f4",
+              border: "1px solid #d6d3d1",
+              borderRadius: "4px",
+              padding: "1px 5px",
+              whiteSpace: "nowrap",
+            }}
+          >
+            +₹{deliveryFeeVal} Del
+          </span>
+        ) : (
+          <span
+            title="Free Delivery"
+            style={{
+              fontSize: "0.68rem",
+              fontWeight: 700,
+              color: "#16a34a",
+              background: "#f0fdf4",
+              border: "1px solid #bbf7d0",
+              borderRadius: "4px",
+              padding: "1px 5px",
+              whiteSpace: "nowrap",
+            }}
+          >
+            Free Del
+          </span>
+        )
+      )}
+
+      {/* Rain Surge */}
+      {rainVal > 0 && (
+        <span
+          title={`Rain Surge Weather Fee: ₹${rainVal}`}
+          style={{
+            fontSize: "0.68rem",
+            fontWeight: 700,
+            color: "#b45309",
+            background: "#fffbeb",
+            border: "1px solid #fde68a",
+            borderRadius: "4px",
+            padding: "1px 5px",
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "2px",
+            whiteSpace: "nowrap",
+          }}
+        >
+          <span className="material-symbols-outlined text-[11px] leading-none">rainy</span>
+          +₹{rainVal} Rain
+        </span>
+      )}
+
+      {/* Rider Tip */}
+      {tipVal > 0 && (
+        <span
+          title={`Rider Tip given by customer: ₹${tipVal}`}
+          style={{
+            fontSize: "0.68rem",
+            fontWeight: 700,
+            color: "#1d4ed8",
+            background: "#eff6ff",
+            border: "1px solid #bfdbfe",
+            borderRadius: "4px",
+            padding: "1px 5px",
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "2px",
+            whiteSpace: "nowrap",
+          }}
+        >
+          <span className="material-symbols-outlined text-[11px] leading-none">volunteer_activism</span>
+          +₹{tipVal} Tip
+        </span>
+      )}
+
+      {/* Discount (Coupon or Store Admin) */}
+      {discountVal > 0 && (
+        <span
+          title={manualDiscount > 0 ? `Store Discount: ₹${discountVal}` : `Coupon Discount: ₹${discountVal}${couponCode ? ` (${couponCode})` : ""}`}
+          style={{
+            fontSize: "0.68rem",
+            fontWeight: 700,
+            color: "#15803d",
+            background: "#f0fdf4",
+            border: "1px solid #bbf7d0",
+            borderRadius: "4px",
+            padding: "1px 5px",
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "2px",
+            whiteSpace: "nowrap",
+          }}
+        >
+          <span className="material-symbols-outlined text-[11px] leading-none">local_offer</span>
+          -₹{discountVal} {couponCode ? couponCode : (manualDiscount > 0 ? "Store Disc" : "Disc")}
+        </span>
+      )}
+
+      {/* Revised Order Badge */}
+      {isModified && (
+        <span
+          title={order.modificationReason ? `Order revised: ${order.modificationReason}` : "Order items/weights modified"}
+          style={{
+            fontSize: "0.68rem",
+            fontWeight: 700,
+            color: "#7e22ce",
+            background: "#faf5ff",
+            border: "1px solid #e9d5ff",
+            borderRadius: "4px",
+            padding: "1px 5px",
+            whiteSpace: "nowrap",
+          }}
+        >
+          Revised
+        </span>
+      )}
+    </div>
+  );
+};
+
 // ─── Reusable UI pieces ────────────────────────────────────────────────────────
 const KPICard = ({
   icon,
@@ -897,9 +1093,10 @@ function DashboardTab({ setActiveTab }: { setActiveTab: (t: string) => void }) {
                   </div>
                 )}
               </div>
-              <div style={{ textAlign: "right" }}>
+              <div style={{ textAlign: "right", display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
                 <div style={{ fontWeight: 900, color: "#941717", fontSize: "1rem", fontFamily: "Outfit, sans-serif" }}>₹{o.amount}</div>
                 <div style={{ color: "#73695b", fontSize: "0.75rem", fontWeight: 600 }}>{o.deliverySlot}</div>
+                <OrderPriceBreakdownPills order={o} align="right" />
               </div>
               <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
@@ -2340,14 +2537,10 @@ function LiveOrdersTab({ onOrderAdvanced, storeData }: { onOrderAdvanced?: (orde
                       </div>
                     )}
                   </div>
-                  <div style={{ textAlign: "right" }}>
+                  <div style={{ textAlign: "right", display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
                     <div style={{ fontWeight: 900, color: "#941717", fontSize: "1.15rem", fontFamily: "Outfit, sans-serif" }}>₹{o.amount}</div>
-                    {Number(o.discountAmount || o.manualDiscount || 0) > 0 && (
-                      <div style={{ fontSize: "0.72rem", color: "#15803d", fontWeight: 700 }}>
-                        Discount: -₹{o.discountAmount || o.manualDiscount}
-                      </div>
-                    )}
                     <div style={{ color: "#73695b", fontSize: "0.75rem", fontWeight: 600 }}>{o.deliverySlot}</div>
+                    <OrderPriceBreakdownPills order={o} align="right" />
                   </div>
                 </div>
 
