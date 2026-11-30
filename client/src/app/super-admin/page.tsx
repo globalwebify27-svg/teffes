@@ -4897,17 +4897,7 @@ function CustomersTab() {
                         )}
                       </td>
                       <td style={{ padding: "14px 16px", color: "#423b32", fontWeight: 600, fontSize: "0.82rem" }}>{c.phone}</td>
-                      <td style={{ padding: "14px 16px" }}>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedCustomerForHistory(c)}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#fef2f2] hover:bg-[#fee2e2] text-[#941717] border border-[#fecaca] font-extrabold text-xs transition-colors cursor-pointer"
-                          title={`Click to view all ${c.totalOrders ?? 0} orders placed by ${c.name || "Customer"}`}
-                        >
-                          <span>{c.totalOrders ?? 0}</span>
-                          <span className="material-symbols-outlined text-[13px]">visibility</span>
-                        </button>
-                      </td>
+                      <td style={{ padding: "14px 16px", fontWeight: 800, color: "#941717" }}>{c.totalOrders ?? 0}</td>
                       <td style={{ padding: "14px 16px", fontWeight: 800, color: "#059669" }}>₹{c.totalSpent != null ? Number(c.totalSpent).toLocaleString("en-IN") : 0}</td>
                       <td style={{ padding: "14px 16px", color: "#059669", fontWeight: "bold" }}>₹{c.walletBalance || 0}</td>
                       <td style={{ padding: "14px 16px", color: "#73695b", fontSize: "0.8rem", whiteSpace: "nowrap" }}>

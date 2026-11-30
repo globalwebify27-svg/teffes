@@ -147,15 +147,17 @@ export default function CustomerOrderHistoryModal({
                   {segLabel}
                 </span>
               </div>
-              <div className="text-xs text-[#73695b] font-medium flex items-center gap-2 mt-0.5">
-                <span>+91 {cleanPhone}</span>
+              <div className="mt-1">
+                <div className="text-xs font-bold text-[#44403c] whitespace-nowrap">
+                  +91 {cleanPhone}
+                </div>
                 {customer.address && (
-                  <>
-                    <span>•</span>
-                    <span className="truncate max-w-[220px] sm:max-w-[340px]" title={customer.address}>
-                      {customer.address}
-                    </span>
-                  </>
+                  <div
+                    className="text-[11px] text-[#78716c] font-normal mt-0.5 line-clamp-2 leading-tight"
+                    title={customer.address}
+                  >
+                    {customer.address}
+                  </div>
                 )}
               </div>
             </div>

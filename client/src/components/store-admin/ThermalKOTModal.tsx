@@ -452,21 +452,22 @@ export default function ThermalKOTModal({ order, onClose }: ThermalKOTModalProps
         </div>
 
         {/* Bottom buttons */}
-        <div className="flex items-center justify-between p-4 bg-white border-t border-gray-200">
+        <div className="flex items-center justify-between px-4 py-2.5 bg-white border-t border-gray-200">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 text-sm font-semibold text-gray-600 hover:text-gray-900 rounded-lg hover:bg-gray-100 transition-colors cursor-pointer"
+            className="px-3 py-1.5 text-xs sm:text-sm font-semibold text-gray-600 hover:text-gray-900 rounded-lg hover:bg-gray-100 transition-colors cursor-pointer"
           >
             Close
           </button>
           <button
             type="button"
             onClick={handlePrint}
-            className="flex items-center gap-2 px-5 py-2.5 bg-[#065f46] text-white text-sm font-bold rounded-xl shadow-lg hover:bg-[#044e39] transition-all cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-1.5 bg-[#065f46] text-white text-xs sm:text-sm font-bold rounded-lg shadow-sm hover:bg-[#044e39] transition-all cursor-pointer whitespace-nowrap"
+            title={`Print Ticket (${paperWidth})`}
           >
-            <span className="material-symbols-outlined text-[18px]">print</span>
-            <span>Print Thermal Ticket ({paperWidth})</span>
+            <span className="material-symbols-outlined text-[17px]">print</span>
+            <span>Print</span>
           </button>
         </div>
       </div>
