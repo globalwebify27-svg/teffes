@@ -1759,6 +1759,72 @@ const exportStoreCustomers = async (req, res, next) => {
 };
 
 /**
+ * GET /api/store-admin/customers/:phone/orders
+ * Returns all historical and live orders placed by a specific customer phone number
+ */
+const getCustomerOrderHistory = async (req, res, next) => {
+  try {
+    const storeId = getEffectiveStoreId(req);
+    const { phone } = req.params;
+    const cleanPhone = String(phone || '').replace(/\D/g, '').slice(-10);
+
+    if (!cleanPhone || cleanPhone.length < 10) {
+      return res.status(400).json({ success: false, message: 'Valid 10-digit phone number is required' });
+    }
+
+    // Fetch all store orders (live + historical migrated)
+    const allOrders = await getStoreOrders(storeId, null, { includeMigrated: true });
+
+    // Filter by customer phone
+    const customerOrders = (allOrders || []).filter((o) => {
+      const p = String(o.customer?.phone || o.customerPhone || o.phone || '').replace(/\D/g, '').slice(-10);
+      return p === cleanPhone;
+    });
+
+    // Sort newest first
+    customerOrders.sort((a, b) => {
+      const aMs = parseDateToMillis(a.createdAt || a.created_at || a.orderDate) || 0;
+      const bMs = parseDateToMillis(b.createdAt || b.created_at || b.orderDate) || 0;
+      return bMs - aMs;
+    });
+
+    // Extract customer summary metadata
+    let customerName = '';
+    let customerAddress = '';
+    let totalSpent = 0;
+    const genericNames = ['verified gourmet user', 'valued customer', 'customer'];
+
+    for (const o of customerOrders) {
+      if (o.status !== 'Cancelled' && o.paymentStatus !== 'Failed') {
+        const amt = Number(o.amount != null ? o.amount : o.totalAmount) || 0;
+        totalSpent += amt;
+      }
+      const oName = (o.customer?.name || '').trim();
+      if (oName && (!customerName || genericNames.includes(customerName.toLowerCase()))) {
+        customerName = oName;
+      }
+      const oAddr = o.customer?.address || o.shippingAddress?.address || o.deliveryAddress;
+      if (oAddr && !customerAddress) {
+        customerAddress = oAddr;
+      }
+    }
+
+    return res.json({
+      success: true,
+      phone: `+91 ${cleanPhone}`,
+      cleanPhone,
+      customerName: customerName || 'Valued Customer',
+      customerAddress: customerAddress || 'Ranchi',
+      totalOrders: customerOrders.length,
+      totalSpent: Math.round(totalSpent * 100) / 100,
+      orders: customerOrders,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
  * GET /api/store-admin/slots
  * List delivery slots & occupancy
  */
@@ -2588,6 +2654,7 @@ module.exports = {
   recordInventoryWaste,
   getInventoryHistory,
   getStoreCustomers,
+  getCustomerOrderHistory,
   exportStoreCustomers,
   getDeliverySlots,
   updateDeliverySlot,

@@ -15,6 +15,7 @@ const {
   updateRider,
   deleteRider,
   getPlatformCustomers,
+  getCustomerOrderHistory,
   exportPlatformCustomers,
   getCoupons,
   createCoupon,
@@ -58,6 +59,7 @@ router.delete('/riders/:id', deleteRider);
 
 // 5. Customers
 router.get('/customers/export', exportPlatformCustomers);
+router.get('/customers/:phone/orders', getCustomerOrderHistory);
 router.get('/customers', getPlatformCustomers);
 
 // 6. Coupons

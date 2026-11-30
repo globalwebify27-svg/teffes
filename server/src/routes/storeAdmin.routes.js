@@ -11,6 +11,7 @@ const {
   recordInventoryWaste,
   getInventoryHistory,
   getStoreCustomers,
+  getCustomerOrderHistory,
   exportStoreCustomers,
   getDeliverySlots,
   updateDeliverySlot,
@@ -78,6 +79,7 @@ router.get('/inventory/history', getInventoryHistory);
 
 // 4. Customers
 router.get('/customers/export', exportStoreCustomers);
+router.get('/customers/:phone/orders', getCustomerOrderHistory);
 router.get('/customers', getStoreCustomers);
 
 // 5. Delivery Slots

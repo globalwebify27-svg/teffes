@@ -32,6 +32,7 @@ import StoreScheduleTab from "@/components/store-admin/StoreScheduleTab";
 import OrderEditModal from "@/components/store-admin/OrderEditModal";
 import DateFilterDropdown from "@/components/store-admin/DateFilterDropdown";
 import PaymentsLedgerTab from "@/components/admin/PaymentsLedgerTab";
+import CustomerOrderHistoryModal from "@/components/admin/CustomerOrderHistoryModal";
 
 // ─── Sidebar tabs ─────────────────────────────────────────────────────────────
 const TABS = [
@@ -6924,6 +6925,7 @@ function CustomersTab() {
   const [totalItems, setTotalItems] = useState(0);
   const [segmentCounts, setSegmentCounts] = useState({ all: 0, active: 0, new: 0, inactive: 0 });
   const [isExporting, setIsExporting] = useState(false);
+  const [selectedCustomerForHistory, setSelectedCustomerForHistory] = useState<any | null>(null);
   const pageSize = 50;
 
   // Debounce search input by 350ms
@@ -7246,7 +7248,17 @@ function CustomersTab() {
                         )}
                       </td>
                       <td style={{ padding: "14px 16px", color: "#423b32", fontWeight: 600, fontSize: "0.82rem" }}>{c.phone}</td>
-                      <td style={{ padding: "14px 16px", fontWeight: 800, color: "#941717" }}>{c.totalOrders ?? c.orders ?? 0}</td>
+                      <td style={{ padding: "14px 16px" }}>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedCustomerForHistory(c)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#fef2f2] hover:bg-[#fee2e2] text-[#941717] border border-[#fecaca] font-extrabold text-xs transition-colors cursor-pointer"
+                          title={`Click to view all ${c.totalOrders ?? c.orders ?? 0} orders placed by ${c.name || "Customer"}`}
+                        >
+                          <span>{c.totalOrders ?? c.orders ?? 0}</span>
+                          <span className="material-symbols-outlined text-[13px]">visibility</span>
+                        </button>
+                      </td>
                       <td style={{ padding: "14px 16px", fontWeight: 800, color: "#059669" }}>₹{c.totalSpent != null ? Number(c.totalSpent).toLocaleString("en-IN") : 0}</td>
                       <td style={{ padding: "14px 16px", color: "#73695b", fontSize: "0.8rem", whiteSpace: "nowrap" }}>
                         <div style={{ fontWeight: 600, color: "#1f2937" }}>
@@ -7311,6 +7323,26 @@ function CustomersTab() {
                               >
                                 <span className="material-symbols-outlined text-[16px]">call</span>
                               </a>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedCustomerForHistory(c)}
+                                title={`View all ${c.totalOrders ?? c.orders ?? 0} orders of ${c.name || "Customer"}`}
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  width: "30px",
+                                  height: "30px",
+                                  borderRadius: "7px",
+                                  background: "#fdf4ff",
+                                  color: "#a21caf",
+                                  border: "1px solid #f0abfc",
+                                  cursor: "pointer",
+                                  transition: "all 120ms ease",
+                                }}
+                              >
+                                <span className="material-symbols-outlined text-[16px]">receipt_long</span>
+                              </button>
                             </>
                           )}
                         </div>
@@ -7331,6 +7363,13 @@ function CustomersTab() {
         onPageChange={setPage}
         itemLabel="customers"
       />
+
+      {selectedCustomerForHistory && (
+        <CustomerOrderHistoryModal
+          customer={selectedCustomerForHistory}
+          onClose={() => setSelectedCustomerForHistory(null)}
+        />
+      )}
     </div>
   );
 }
