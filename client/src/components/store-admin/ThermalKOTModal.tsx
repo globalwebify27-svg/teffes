@@ -24,9 +24,15 @@ interface ThermalOrder {
   amount: number;
   totalAmount?: number;
   deliveryFee?: number;
+  expressFee?: number;
   tipAmount?: number;
   discountAmount?: number;
   manualDiscount?: number;
+  couponCode?: string;
+  coupon?: {
+    code?: string;
+    discountAmount?: number;
+  };
   originalSubtotal?: number;
   paymentMethod?: string;
   paymentStatus?: string;
@@ -150,7 +156,8 @@ export default function ThermalKOTModal({ order, onClose }: ThermalKOTModalProps
   const catalogSubtotal = items.reduce((sum, it) => sum + (Number(it.originalPrice || it.price) || 0) * (it.quantity || 1), 0);
   const discount = Number(order.discountAmount || order.manualDiscount || (catalogSubtotal > billedSubtotal ? catalogSubtotal - billedSubtotal : 0));
   const subtotal = discount > 0 ? (order.originalSubtotal || catalogSubtotal) : billedSubtotal;
-  const deliveryFee = order.deliveryFee != null ? order.deliveryFee : isPickup ? 0 : 35;
+  const deliveryFee = order.deliveryFee != null ? order.deliveryFee : (order.expressFee != null ? order.expressFee : (isPickup ? 0 : 35));
+  const couponCode = order.couponCode || order.coupon?.code || null;
   const tipVal = Number(order.tipAmount ?? (order as any).tip ?? 0);
   const rainVal = Number((order as any).rainSurgeFee ?? (order as any).rainFee ?? 0);
   const isCod = /cod|cash/i.test(order.paymentMethod || "");
@@ -378,7 +385,7 @@ export default function ThermalKOTModal({ order, onClose }: ThermalKOTModalProps
               <div style={{ ...section, fontSize: `${F.bill}px`, fontWeight: 700 }}>
                 <div style={row}><span>Subtotal:</span><span style={nowrap}>Rs.{Number(subtotal).toFixed(2)}</span></div>
                 {discount > 0 && (
-                  <div style={row}><span>Discount{order.manualDiscount ? " (Store)" : ""}:</span><span style={nowrap}>-Rs.{Number(discount).toFixed(2)}</span></div>
+                  <div style={row}><span>Discount{order.manualDiscount ? " (Store)" : (couponCode ? ` (${couponCode})` : "")}:</span><span style={nowrap}>-Rs.{Number(discount).toFixed(2)}</span></div>
                 )}
                 {!isPickup && (
                   <div style={row}><span>Delivery:</span><span style={nowrap}>Rs.{Number(deliveryFee).toFixed(2)}</span></div>

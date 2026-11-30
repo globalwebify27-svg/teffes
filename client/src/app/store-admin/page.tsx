@@ -216,7 +216,7 @@ export const OrderPriceBreakdownPills = ({ order, align = "right" }: { order: an
             whiteSpace: "nowrap",
           }}
         >
-          +₹{deliveryFeeVal} Del
+          +₹{deliveryFeeVal} Delivery Fee
         </span>
       )}
 
@@ -285,7 +285,7 @@ export const OrderPriceBreakdownPills = ({ order, align = "right" }: { order: an
           }}
         >
           <span className="material-symbols-outlined text-[11px] leading-none">local_offer</span>
-          -₹{discountVal} {couponCode ? couponCode : (manualDiscount > 0 ? "Store Disc" : "Disc")}
+          -₹{discountVal} {manualDiscount > 0 ? "Store Discount" : (couponCode ? `Discount (${couponCode})` : "Discount")}
         </span>
       )}
 
