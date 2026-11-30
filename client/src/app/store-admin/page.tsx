@@ -1036,22 +1036,33 @@ function DashboardTab({ setActiveTab }: { setActiveTab: (t: string) => void }) {
                     </div>
                   );
                 })()}
-                {(o.deliveryInstruction || o.customer?.deliveryInstruction) && (
-                  <div style={{
-                    marginTop: "4px",
-                    fontSize: "0.75rem",
-                    color: "#92400e",
-                    background: "#fef3c7",
-                    border: "1px solid #fde68a",
-                    borderRadius: "6px",
-                    padding: "2px 8px",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "4px",
-                    fontWeight: 600,
-                  }}>
-                    <span className="material-symbols-outlined text-[13px]">note_alt</span>
-                    <span>Instruction: {o.deliveryInstruction || o.customer?.deliveryInstruction}</span>
+                {(o.deliveryInstruction || o.customer?.deliveryInstruction || o.instruction || o.specialInstructions) && (
+                  <div
+                    style={{
+                      marginTop: "6px",
+                      background: "#fffbeb",
+                      border: "1.5px solid #fde68a",
+                      borderRadius: "8px",
+                      padding: "5px 10px",
+                      fontSize: "0.78rem",
+                      color: "#92400e",
+                      fontWeight: 600,
+                      display: "flex",
+                      alignItems: "flex-start",
+                      gap: "6px",
+                      width: "100%",
+                      maxWidth: "100%",
+                      wordBreak: "break-word",
+                      whiteSpace: "normal",
+                      lineHeight: 1.45,
+                      boxShadow: "0 1px 2px rgba(180, 83, 9, 0.05)",
+                    }}
+                  >
+                    <span className="material-symbols-outlined text-[15px] text-amber-700 flex-shrink-0 mt-0.5">edit_note</span>
+                    <div style={{ flex: 1, minWidth: 0, wordBreak: "break-word", whiteSpace: "normal" }}>
+                      <span style={{ fontWeight: 800, color: "#78350f" }}>Customer Instruction: </span>
+                      <span style={{ color: "#92400e", fontWeight: 600 }}>{o.deliveryInstruction || o.customer?.deliveryInstruction || o.instruction || o.specialInstructions}</span>
+                    </div>
                   </div>
                 )}
               </div>
@@ -2451,22 +2462,35 @@ function LiveOrdersTab({ onOrderAdvanced, storeData }: { onOrderAdvanced?: (orde
                         </span>
                       )}
                     </div>
-                    {(o.deliveryInstruction || o.customer?.deliveryInstruction) && (
-                      <div style={{
-                        marginTop: "6px",
-                        background: "#fffbeb",
-                        border: "1px solid #fde68a",
-                        borderRadius: "6px",
-                        padding: "4px 8px",
-                        fontSize: "0.78rem",
-                        color: "#92400e",
-                        fontWeight: 600,
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: "5px",
-                      }}>
-                        <span className="material-symbols-outlined text-[15px] text-amber-700">note_alt</span>
-                        <span><strong>Customer Instruction:</strong> {o.deliveryInstruction || o.customer?.deliveryInstruction}</span>
+                    {(o.deliveryInstruction || o.customer?.deliveryInstruction || o.instruction || o.specialInstructions) && (
+                      <div
+                        style={{
+                          marginTop: "8px",
+                          background: "#fffbeb",
+                          border: "1.5px solid #fde68a",
+                          borderRadius: "8px",
+                          padding: "6px 10px",
+                          fontSize: "0.8rem",
+                          color: "#92400e",
+                          fontWeight: 600,
+                          display: "flex",
+                          alignItems: "flex-start",
+                          gap: "6px",
+                          width: "100%",
+                          maxWidth: "100%",
+                          wordBreak: "break-word",
+                          whiteSpace: "normal",
+                          lineHeight: 1.45,
+                          boxShadow: "0 1px 2px rgba(180, 83, 9, 0.05)",
+                        }}
+                      >
+                        <span className="material-symbols-outlined text-[16px] text-amber-700 flex-shrink-0 mt-0.5">edit_note</span>
+                        <div style={{ flex: 1, minWidth: 0, wordBreak: "break-word", whiteSpace: "normal" }}>
+                          <span style={{ fontWeight: 800, color: "#78350f" }}>Customer Instruction: </span>
+                          <span style={{ color: "#92400e", fontWeight: 600 }}>
+                            {o.deliveryInstruction || o.customer?.deliveryInstruction || o.instruction || o.specialInstructions}
+                          </span>
+                        </div>
                       </div>
                     )}
                     {(o.status === "Cancelled" || o.status === "Rejected") && (
@@ -8180,22 +8204,35 @@ function RidersTab({ storeId }: { storeId?: string }) {
                   <div style={{ fontSize: "0.75rem", color: "#73695b", marginTop: "2px" }}>
                     {o.customer?.address}
                   </div>
-                  {(o.deliveryInstruction || o.customer?.deliveryInstruction) && (
-                    <div style={{
-                      marginTop: "6px",
-                      background: "#fffbeb",
-                      border: "1px solid #fde68a",
-                      borderRadius: "6px",
-                      padding: "3px 8px",
-                      fontSize: "0.75rem",
-                      color: "#92400e",
-                      fontWeight: 600,
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "4px",
-                    }}>
-                      <span className="material-symbols-outlined text-[14px] text-amber-700">note_alt</span>
-                      <span><strong>Customer Instruction:</strong> {o.deliveryInstruction || o.customer?.deliveryInstruction}</span>
+                  {(o.deliveryInstruction || o.customer?.deliveryInstruction || o.instruction || o.specialInstructions) && (
+                    <div
+                      style={{
+                        marginTop: "6px",
+                        background: "#fffbeb",
+                        border: "1.5px solid #fde68a",
+                        borderRadius: "8px",
+                        padding: "5px 10px",
+                        fontSize: "0.78rem",
+                        color: "#92400e",
+                        fontWeight: 600,
+                        display: "flex",
+                        alignItems: "flex-start",
+                        gap: "6px",
+                        width: "100%",
+                        maxWidth: "100%",
+                        wordBreak: "break-word",
+                        whiteSpace: "normal",
+                        lineHeight: 1.45,
+                        boxShadow: "0 1px 2px rgba(180, 83, 9, 0.05)",
+                      }}
+                    >
+                      <span className="material-symbols-outlined text-[15px] text-amber-700 flex-shrink-0 mt-0.5">edit_note</span>
+                      <div style={{ flex: 1, minWidth: 0, wordBreak: "break-word", whiteSpace: "normal" }}>
+                        <span style={{ fontWeight: 800, color: "#78350f" }}>Customer Instruction: </span>
+                        <span style={{ color: "#92400e", fontWeight: 600 }}>
+                          {o.deliveryInstruction || o.customer?.deliveryInstruction || o.instruction || o.specialInstructions}
+                        </span>
+                      </div>
                     </div>
                   )}
                 </div>
