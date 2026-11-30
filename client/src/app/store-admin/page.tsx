@@ -155,13 +155,9 @@ export const getOrderDisplayItems = (order: any): OrderDisplayItem[] => {
 };
 
 // ─── Compact Order Price Variables Breakdown Pills ───────────────────────────
+// Shows ONLY tags that directly increase (+Delivery, +Rain, +Tip) or decrease (-Discount) the payable total
 export const OrderPriceBreakdownPills = ({ order, align = "right" }: { order: any; align?: "right" | "left" }) => {
   if (!order) return null;
-
-  const items = Array.isArray(order.items) ? order.items : [];
-  const itemsSubtotal = Number(order.itemsSubtotal || order.subtotal) || 
-    items.reduce((sum: number, it: any) => sum + (Number(it.price) || 0) * (Number(it.quantity) || 1), 0) || 
-    Number(order.amount ?? order.totalAmount ?? 0);
 
   const isPickup =
     order.fulfillmentType === "pickup" ||
@@ -187,9 +183,9 @@ export const OrderPriceBreakdownPills = ({ order, align = "right" }: { order: an
   const couponCode = order.couponCode || order.coupon?.code || null;
   const isModified = Boolean(order.isModified || order.modificationReason);
 
-  const finalAmount = Number(order.amount ?? order.totalAmount ?? 0);
-  const hasModifiers = tipVal > 0 || rainVal > 0 || discountVal > 0 || deliveryFeeVal > 0 || (isPickup && itemsSubtotal !== finalAmount);
+  const hasModifiers = tipVal > 0 || rainVal > 0 || discountVal > 0 || deliveryFeeVal > 0 || isModified;
 
+  // If nothing was added or deducted, show absolutely nothing (zero clutter)
   if (!hasModifiers) return null;
 
   return (
@@ -200,69 +196,34 @@ export const OrderPriceBreakdownPills = ({ order, align = "right" }: { order: an
         justifyContent: align === "right" ? "flex-end" : "flex-start",
         flexWrap: "wrap",
         gap: "4px",
-        marginTop: "4px",
+        marginTop: "3px",
         maxWidth: align === "right" ? "300px" : "100%",
         marginLeft: align === "right" ? "auto" : undefined,
       }}
     >
-      {/* Items Subtotal Base */}
-      <span
-        title={`Items Base Subtotal: ₹${itemsSubtotal}`}
-        style={{
-          fontSize: "0.68rem",
-          fontWeight: 600,
-          color: "#57534e",
-          background: "#f5f5f4",
-          border: "1px solid #e7e5e4",
-          borderRadius: "4px",
-          padding: "1px 5px",
-          whiteSpace: "nowrap",
-        }}
-      >
-        Items: <strong style={{ color: "#1c1917" }}>₹{itemsSubtotal}</strong>
-      </span>
-
-      {/* Delivery Fee */}
-      {!isPickup && (
-        deliveryFeeVal > 0 ? (
-          <span
-            title={`Delivery Fee: ₹${deliveryFeeVal}`}
-            style={{
-              fontSize: "0.68rem",
-              fontWeight: 700,
-              color: "#44403c",
-              background: "#f5f5f4",
-              border: "1px solid #d6d3d1",
-              borderRadius: "4px",
-              padding: "1px 5px",
-              whiteSpace: "nowrap",
-            }}
-          >
-            +₹{deliveryFeeVal} Del
-          </span>
-        ) : (
-          <span
-            title="Free Delivery"
-            style={{
-              fontSize: "0.68rem",
-              fontWeight: 700,
-              color: "#16a34a",
-              background: "#f0fdf4",
-              border: "1px solid #bbf7d0",
-              borderRadius: "4px",
-              padding: "1px 5px",
-              whiteSpace: "nowrap",
-            }}
-          >
-            Free Del
-          </span>
-        )
+      {/* 1. Added Delivery Fee (ONLY if > 0; never shown if Free) */}
+      {!isPickup && deliveryFeeVal > 0 && (
+        <span
+          title={`Delivery Fee added: +₹${deliveryFeeVal}`}
+          style={{
+            fontSize: "0.68rem",
+            fontWeight: 700,
+            color: "#44403c",
+            background: "#f5f5f4",
+            border: "1px solid #d6d3d1",
+            borderRadius: "4px",
+            padding: "1px 5px",
+            whiteSpace: "nowrap",
+          }}
+        >
+          +₹{deliveryFeeVal} Del
+        </span>
       )}
 
-      {/* Rain Surge */}
+      {/* 2. Added Rain Surge Fee (ONLY if > 0) */}
       {rainVal > 0 && (
         <span
-          title={`Rain Surge Weather Fee: ₹${rainVal}`}
+          title={`Rain Surge Fee added: +₹${rainVal}`}
           style={{
             fontSize: "0.68rem",
             fontWeight: 700,
@@ -282,10 +243,10 @@ export const OrderPriceBreakdownPills = ({ order, align = "right" }: { order: an
         </span>
       )}
 
-      {/* Rider Tip */}
+      {/* 3. Added Rider Tip (ONLY if > 0) */}
       {tipVal > 0 && (
         <span
-          title={`Rider Tip given by customer: ₹${tipVal}`}
+          title={`Rider Tip added by customer: +₹${tipVal}`}
           style={{
             fontSize: "0.68rem",
             fontWeight: 700,
@@ -305,10 +266,10 @@ export const OrderPriceBreakdownPills = ({ order, align = "right" }: { order: an
         </span>
       )}
 
-      {/* Discount (Coupon or Store Admin) */}
+      {/* 4. Reduced Discount (Coupon or Store Admin, ONLY if > 0) */}
       {discountVal > 0 && (
         <span
-          title={manualDiscount > 0 ? `Store Discount: ₹${discountVal}` : `Coupon Discount: ₹${discountVal}${couponCode ? ` (${couponCode})` : ""}`}
+          title={manualDiscount > 0 ? `Store Discount deducted: -₹${discountVal}` : `Coupon Discount deducted: -₹${discountVal}${couponCode ? ` (${couponCode})` : ""}`}
           style={{
             fontSize: "0.68rem",
             fontWeight: 700,
@@ -328,7 +289,7 @@ export const OrderPriceBreakdownPills = ({ order, align = "right" }: { order: an
         </span>
       )}
 
-      {/* Revised Order Badge */}
+      {/* 5. Revised Order (ONLY if items/weights were adjusted) */}
       {isModified && (
         <span
           title={order.modificationReason ? `Order revised: ${order.modificationReason}` : "Order items/weights modified"}
