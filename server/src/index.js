@@ -104,6 +104,14 @@ const start = async () => {
   httpServer.listen(PORT, () => {
     console.log(`\n🟢 Server & Socket.IO running on http://localhost:${PORT}`);
     console.log(`📖 Health check: http://localhost:${PORT}/health\n`);
+
+    // Pre-warm static historical orders in background for sub-second ledger & search responses
+    setTimeout(() => {
+      const { getStoreOrders } = require('./services/firestore/order.firestore.service');
+      getStoreOrders('S001', null, { includeMigrated: true })
+        .then((orders) => console.log(`[Cache] Historical ledger pre-warmed (${orders.length} orders ready in RAM)`))
+        .catch((e) => console.warn('[Cache] Pre-warm failed:', e.message));
+    }, 1000);
   });
 };
 

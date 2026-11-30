@@ -742,7 +742,7 @@ export default function PaymentsLedgerTab({ isSuperAdmin = false }: PaymentsLedg
                                 ? "bg-[#fef3c7] text-[#b45309] border-[#fde68a]"
                                 : isRefunded
                                 ? "bg-[#f3e8ff] text-[#7e22ce] border-[#e9d5ff]"
-                                : "bg-[#f3f4f6] text-[#4b5563] border-[#e5e7eb]"
+                                : "bg-[#fef2f2] text-[#dc2626] border-[#fecaca]"
                             }`}
                           >
                             <span className="material-symbols-outlined text-[13px]">
@@ -857,7 +857,7 @@ export default function PaymentsLedgerTab({ isSuperAdmin = false }: PaymentsLedg
                             ? "bg-[#fef3c7] text-[#b45309] border-[#fde68a]"
                             : isRefunded
                             ? "bg-[#f3e8ff] text-[#7e22ce] border-[#e9d5ff]"
-                            : "bg-[#f3f4f6] text-[#4b5563] border-[#e5e7eb]"
+                            : "bg-[#fef2f2] text-[#dc2626] border-[#fecaca]"
                         }`}
                       >
                         <span className="material-symbols-outlined text-[13px]">

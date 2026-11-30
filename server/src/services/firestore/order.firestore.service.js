@@ -78,9 +78,41 @@ const getUserOrders = async (userId, options = {}) => {
 };
 
 // ─── Store Orders In-Memory Cache (Sub-second query acceleration) ───────────
-const STORE_ORDERS_CACHE_TTL_MS = 30000; // 30 seconds TTL
+const STORE_ORDERS_CACHE_TTL_MS = 60000; // 60 seconds TTL for live orders
 const storeOrdersCache = new Map(); // key -> { timestamp, orders }
 let allPlatformOrdersCache = null;
+
+// Separate permanent cache for static historical migrated orders (never wiped on live order events)
+const migratedStoreOrdersCache = new Map(); // storeId -> { timestamp, orders }
+const MIGRATED_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours TTL
+
+const getMigratedStoreOrders = async (targetStoreIds) => {
+  const cacheKey = targetStoreIds.slice().sort().join('_');
+  const now = Date.now();
+  const cached = migratedStoreOrdersCache.get(cacheKey);
+  if (cached && (now - cached.timestamp) < MIGRATED_CACHE_TTL_MS) {
+    return cached.orders;
+  }
+
+  let migratedDocs = [];
+  for (const sId of targetStoreIds) {
+    const docs = await queryDocs(ORDERS_COLLECTION, (ref) =>
+      ref.where('storeId', '==', sId).where('isMigrated', '==', true)
+    );
+    migratedDocs.push(...docs);
+  }
+
+  const seen = new Set();
+  const deduped = migratedDocs.filter((o) => {
+    const k = o.orderId || o.id;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+
+  migratedStoreOrdersCache.set(cacheKey, { timestamp: now, orders: deduped });
+  return deduped;
+};
 
 const invalidateStoreOrdersCache = (storeId = null) => {
   allPlatformOrdersCache = null;
@@ -105,45 +137,46 @@ const getStoreOrders = async (storeId, status = null, options = {}) => {
   const cleanId = storeId.trim();
   const targetStoreIds = (cleanId === 'S002' || cleanId === 'S004') ? ['S004', 'S002'] : [cleanId];
   const includeMigrated = Boolean(options.includeMigrated);
-  const cacheKey = `${targetStoreIds.slice().sort().join('_')}_${includeMigrated ? 'all' : 'live'}`;
+  const liveCacheKey = `${targetStoreIds.slice().sort().join('_')}_live`;
   const now = Date.now();
 
-  let allOrders = null;
-  const cached = storeOrdersCache.get(cacheKey);
+  let liveOrders = null;
+  const cached = storeOrdersCache.get(liveCacheKey);
   if (cached && (now - cached.timestamp) < STORE_ORDERS_CACHE_TTL_MS) {
-    allOrders = cached.orders;
+    liveOrders = cached.orders;
   } else {
-    allOrders = [];
+    liveOrders = [];
     for (const sId of targetStoreIds) {
       let docs = [];
-      if (!includeMigrated) {
-        try {
-          // Native primary key range query: selectively queries live TEF- orders and skips 11,478 legacy migrated records
-          docs = await queryDocs(ORDERS_COLLECTION, (ref) =>
-            ref.where('storeId', '==', sId)
-               .where(FieldPath.documentId(), '>=', 'TEF-')
-               .where(FieldPath.documentId(), '<=', 'TEF-\uf8ff')
-          );
-        } catch (err) {
-          console.warn('[getStoreOrders] Prefix query fallback:', err.message);
-          docs = await queryDocs(ORDERS_COLLECTION, (ref) => ref.where('storeId', '==', sId));
-        }
-      } else {
+      try {
+        // Native primary key range query: selectively queries live TEF- orders and skips 11,478 legacy migrated records
+        docs = await queryDocs(ORDERS_COLLECTION, (ref) =>
+          ref.where('storeId', '==', sId)
+             .where(FieldPath.documentId(), '>=', 'TEF-')
+             .where(FieldPath.documentId(), '<=', 'TEF-\uf8ff')
+        );
+      } catch (err) {
+        console.warn('[getStoreOrders] Prefix query fallback:', err.message);
         docs = await queryDocs(ORDERS_COLLECTION, (ref) => ref.where('storeId', '==', sId));
       }
-      allOrders.push(...docs);
+      liveOrders.push(...docs);
     }
     const seen = new Set();
-    allOrders = allOrders.filter((o) => {
+    liveOrders = liveOrders.filter((o) => {
       const key = o.orderId || o.id;
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
     });
-    storeOrdersCache.set(cacheKey, { timestamp: now, orders: allOrders });
+    storeOrdersCache.set(liveCacheKey, { timestamp: now, orders: liveOrders });
   }
 
-  let orders = [...allOrders];
+  let orders = [...liveOrders];
+  if (includeMigrated) {
+    const migratedOrders = await getMigratedStoreOrders(targetStoreIds);
+    orders.push(...migratedOrders);
+  }
+
   if (!includeMigrated) {
     orders = orders.filter((o) => !o.isMigrated);
   }
@@ -930,11 +963,27 @@ const cancelOrderTransactional = async (orderId, reason = 'Order cancelled', act
  * Retrieve all orders.
  */
 const getAllOrders = async (options = {}) => {
-  let orders = await queryDocs(ORDERS_COLLECTION);
-  if (!options.includeTest) {
-    orders = orders.filter((o) => !isTestOrderRecord(o));
+  const includeMigrated = Boolean(options.includeMigrated);
+  if (!includeMigrated) {
+    return getAllLiveOrders(options);
   }
-  return orders.sort((a, b) => parseDateMillis(b.createdAt) - parseDateMillis(a.createdAt));
+  const [liveOrders, migratedOrders] = await Promise.all([
+    getAllLiveOrders(options),
+    getMigratedStoreOrders(['S001']),
+  ]);
+  const seen = new Set();
+  const combined = [];
+  for (const o of [...liveOrders, ...migratedOrders]) {
+    const k = o.orderId || o.id;
+    if (!seen.has(k)) {
+      seen.add(k);
+      combined.push(o);
+    }
+  }
+  if (!options.includeTest) {
+    return combined.filter((o) => !isTestOrderRecord(o)).sort((a, b) => parseDateMillis(b.createdAt) - parseDateMillis(a.createdAt));
+  }
+  return combined.sort((a, b) => parseDateMillis(b.createdAt) - parseDateMillis(a.createdAt));
 };
 
 /**
