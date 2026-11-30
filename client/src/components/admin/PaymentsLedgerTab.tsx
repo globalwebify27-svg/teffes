@@ -293,37 +293,7 @@ export default function PaymentsLedgerTab({ isSuperAdmin = false }: PaymentsLedg
   };
 
   return (
-    <div className="space-y-6">
-      {/* ─── Top Header & CA Export ────────────────────────────────────────── */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-4 sm:p-5 rounded-2xl border border-[#ede8e0] shadow-xs">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="material-symbols-outlined text-[#941717] text-[26px]">account_balance</span>
-            <h2 className="text-xl font-bold text-[#1c1917]">Payment Management & CA Ledger</h2>
-          </div>
-          <p className="text-xs sm:text-sm text-[#78716c] mt-0.5">
-            Real-time financial reconciliation, payment mode breakdowns, and tax audit exports
-          </p>
-        </div>
-
-        <button
-          onClick={handleExportCsv}
-          disabled={isExporting || totalOrders === 0}
-          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-all shadow-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-          style={{
-            background: "linear-gradient(135deg, #166534 0%, #15803d 100%)",
-            color: "#ffffff",
-            border: "1px solid #14532d",
-          }}
-          title="Download formatted CSV spreadsheet for Chartered Accountant (CA)"
-        >
-          <span className="material-symbols-outlined text-[18px]">
-            {isExporting ? "hourglass_top" : "file_download"}
-          </span>
-          <span>{isExporting ? "Generating CSV..." : "Export for CA (.CSV)"}</span>
-        </button>
-      </div>
-
+    <div className="space-y-4 sm:space-y-6">
       {/* ─── Summary KPI Cards ──────────────────────────────────────────────── */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
         {/* Gross Revenue */}
@@ -437,20 +407,41 @@ export default function PaymentsLedgerTab({ isSuperAdmin = false }: PaymentsLedg
       </div>
 
       {/* ─── Filter Controls Bar ────────────────────────────────────────────── */}
-      <div className="bg-white p-4 sm:p-5 rounded-2xl border border-[#ede8e0] shadow-xs space-y-4">
-        {/* Date Presets Row */}
+      <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-[#ede8e0] shadow-xs space-y-4">
+        {/* Date Presets Row & Export CSV Button */}
         <div>
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold text-[#57534e] uppercase tracking-wider">Period Filter</span>
-            {(datePreset !== "all" || startDate || endDate || paymentMethod !== "all" || paymentStatus !== "all" || search) && (
-              <button
-                onClick={resetAllFilters}
-                className="text-xs font-semibold text-[#941717] hover:underline flex items-center gap-1 cursor-pointer"
-              >
-                <span className="material-symbols-outlined text-[14px]">refresh</span>
-                <span>Reset Filters</span>
-              </button>
-            )}
+          <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold text-[#57534e] uppercase tracking-wider">Period Filter</span>
+              {(datePreset !== "all" || startDate || endDate || paymentMethod !== "all" || paymentStatus !== "all" || search || (isSuperAdmin && selectedStore !== "all")) && (
+                <button
+                  onClick={resetAllFilters}
+                  className="text-xs font-semibold text-[#941717] hover:underline flex items-center gap-1 cursor-pointer ml-1"
+                  title="Reset all filters"
+                >
+                  <span className="material-symbols-outlined text-[14px]">refresh</span>
+                  <span>Reset</span>
+                </button>
+              )}
+            </div>
+
+            {/* Sleek, thin Export CSV button at right corner */}
+            <button
+              onClick={handleExportCsv}
+              disabled={isExporting || totalOrders === 0}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg font-bold text-xs transition-all shadow-2xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed hover:opacity-90 active:scale-98 shrink-0"
+              style={{
+                background: "#166534",
+                color: "#ffffff",
+                border: "1px solid #14532d",
+              }}
+              title="Download filtered payment records as CSV"
+            >
+              <span className="material-symbols-outlined text-[15px]">
+                {isExporting ? "hourglass_top" : "download"}
+              </span>
+              <span>{isExporting ? "Exporting..." : "Export CSV"}</span>
+            </button>
           </div>
           <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
             {[
