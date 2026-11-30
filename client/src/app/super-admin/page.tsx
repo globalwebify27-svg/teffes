@@ -27,6 +27,7 @@ import ChangePasswordModal from "@/components/common/ChangePasswordModal";
 import SuperAdminInventoryLogsTab from "@/components/super-admin/InventoryLogsTab";
 import PromotionalPopupsTab from "@/components/super-admin/PromotionalPopupsTab";
 import Pagination from "@/components/common/Pagination";
+import PaymentsLedgerTab from "@/components/admin/PaymentsLedgerTab";
 
 // ─── Icon helpers ──────────────────────────────────────────────────────────────
 const Icon = ({ emoji, size = "1.2rem" }: { emoji: string; size?: string }) => (
@@ -48,7 +49,7 @@ const TABS = [
   { key: "banners", label: "Hero Banners", icon: "view_carousel", sub: "Promotional hero carousels and marketing banners on the home screen" },
   { key: "popups", label: "Promotional Pop-ups", icon: "campaign", sub: "Marketing alerts, modal pop-ups, and targeted announcements for storefront" },
   { key: "seo", label: "Homepage SEO", icon: "travel_explore", sub: "Search engine metadata, Open Graph tags, canonical URL, and JSON-LD structured data" },
-  { key: "payments", label: "Payment Methods", icon: "payments", sub: "Control COD, Wallet, and live PayU merchant credentials" },
+  { key: "payments", label: "Payments & Accounting", icon: "payments", sub: "Platform earnings, payment reconciliation, and CA export" },
 ];
 
 // ─── Reusable UI pieces ────────────────────────────────────────────────────────
@@ -7793,6 +7794,65 @@ function PaymentSettingsTab() {
 }
 
 // ─── Main Super Admin Page ──────────────────────────────────────────────────────
+function SuperAdminPaymentsTab() {
+  const [subTab, setSubTab] = useState<"ledger" | "settings">("ledger");
+
+  return (
+    <div className="space-y-6">
+      {/* Sub-tab navigation bar */}
+      <div className="flex items-center gap-2 border-b border-[#ede8e0] pb-3">
+        <button
+          onClick={() => setSubTab("ledger")}
+          style={{
+            padding: "8px 16px",
+            borderRadius: "10px",
+            fontSize: "0.85rem",
+            fontWeight: subTab === "ledger" ? 700 : 500,
+            background: subTab === "ledger" ? "#941717" : "#fff",
+            color: subTab === "ledger" ? "#fff" : "#44403c",
+            border: subTab === "ledger" ? "1px solid #941717" : "1px solid #e7e5e4",
+            cursor: "pointer",
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "6px",
+            transition: "all 120ms ease",
+          }}
+        >
+          <span className="material-symbols-outlined text-[18px]">account_balance</span>
+          <span>Earnings & CA Ledger</span>
+        </button>
+
+        <button
+          onClick={() => setSubTab("settings")}
+          style={{
+            padding: "8px 16px",
+            borderRadius: "10px",
+            fontSize: "0.85rem",
+            fontWeight: subTab === "settings" ? 700 : 500,
+            background: subTab === "settings" ? "#941717" : "#fff",
+            color: subTab === "settings" ? "#fff" : "#44403c",
+            border: subTab === "settings" ? "1px solid #941717" : "1px solid #e7e5e4",
+            cursor: "pointer",
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "6px",
+            transition: "all 120ms ease",
+          }}
+        >
+          <span className="material-symbols-outlined text-[18px]">tune</span>
+          <span>Gateway Settings & Credentials</span>
+        </button>
+      </div>
+
+      {subTab === "ledger" ? (
+        <PaymentsLedgerTab isSuperAdmin={true} />
+      ) : (
+        <PaymentSettingsTab />
+      )}
+    </div>
+  );
+}
+
 export default function SuperAdminPage() {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
@@ -7849,7 +7909,7 @@ export default function SuperAdminPage() {
     banners: <BannersTab />,
     popups: <PromotionalPopupsTab />,
     seo: <HomepageSeoTab />,
-    payments: <PaymentSettingsTab />,
+    payments: <SuperAdminPaymentsTab />,
   };
 
   return (

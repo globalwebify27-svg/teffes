@@ -31,6 +31,7 @@ import Pagination from "@/components/common/Pagination";
 import StoreScheduleTab from "@/components/store-admin/StoreScheduleTab";
 import OrderEditModal from "@/components/store-admin/OrderEditModal";
 import DateFilterDropdown from "@/components/store-admin/DateFilterDropdown";
+import PaymentsLedgerTab from "@/components/admin/PaymentsLedgerTab";
 
 // ─── Sidebar tabs ─────────────────────────────────────────────────────────────
 const TABS = [
@@ -42,6 +43,7 @@ const TABS = [
   { key: "inventory", label: "Inventory", icon: "inventory_2", sub: "Track fresh stock levels and morning fresh batches" },
   { key: "inventory_logs", label: "Inventory Logs", icon: "history", sub: "Audit trail of fresh stock additions, thawing, order deductions, and waste" },
   { key: "customers", label: "Customers", icon: "group", sub: "Directory of customers who ordered from your store" },
+  { key: "payments", label: "Payments & Accounting", icon: "payments", sub: "Payment reconciliation, COD tracking, and CA export" },
   { key: "riders", label: "Riders & Dispatch", icon: "two_wheeler", sub: "Assign ready orders to available delivery partners" },
   { key: "returns", label: "Returns & Exchange", icon: "swap_horiz", sub: "Process customer exchange requests under the 60-minute policy" },
 ];
@@ -9607,6 +9609,7 @@ export default function StoreAdminPage() {
     inventory: <InventoryTab />,
     inventory_logs: <StoreAdminInventoryLogsTab />,
     customers: <CustomersTab />,
+    payments: <PaymentsLedgerTab isSuperAdmin={false} />,
     riders: <RidersTab storeId={effectiveStoreId} />,
     returns: <ReturnsTab />,
   };

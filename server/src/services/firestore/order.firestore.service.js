@@ -80,8 +80,10 @@ const getUserOrders = async (userId, options = {}) => {
 // ─── Store Orders In-Memory Cache (Sub-second query acceleration) ───────────
 const STORE_ORDERS_CACHE_TTL_MS = 30000; // 30 seconds TTL
 const storeOrdersCache = new Map(); // key -> { timestamp, orders }
+let allPlatformOrdersCache = null;
 
 const invalidateStoreOrdersCache = (storeId = null) => {
+  allPlatformOrdersCache = null;
   if (storeId) {
     const cleanId = String(storeId).trim();
     const relatedIds = (cleanId === 'S002' || cleanId === 'S004') ? ['S004', 'S002'] : [cleanId];
@@ -152,6 +154,42 @@ const getStoreOrders = async (storeId, status = null, options = {}) => {
     orders = orders.filter((o) => o.status === status);
   }
   return orders.sort((a, b) => parseDateMillis(b.createdAt) - parseDateMillis(a.createdAt));
+};
+
+/**
+ * Retrieve all live platform orders across stores with primary key range query and cache.
+ */
+const PLATFORM_ORDERS_CACHE_TTL_MS = 30000;
+
+const getAllLiveOrders = async (options = {}) => {
+  const now = Date.now();
+  if (allPlatformOrdersCache && (now - allPlatformOrdersCache.timestamp) < PLATFORM_ORDERS_CACHE_TTL_MS) {
+    let orders = [...allPlatformOrdersCache.orders];
+    if (!options.includeTest) {
+      orders = orders.filter((o) => !isTestOrderRecord(o));
+    }
+    return orders;
+  }
+
+  let docs = [];
+  try {
+    docs = await queryDocs(ORDERS_COLLECTION, (ref) =>
+      ref.where(FieldPath.documentId(), '>=', 'TEF-')
+         .where(FieldPath.documentId(), '<=', 'TEF-\uf8ff')
+    );
+  } catch (err) {
+    console.warn('[getAllLiveOrders] Prefix query fallback:', err.message);
+    docs = await queryDocs(ORDERS_COLLECTION);
+  }
+
+  let orders = docs.filter((o) => !o.isMigrated);
+  orders.sort((a, b) => parseDateMillis(b.createdAt) - parseDateMillis(a.createdAt));
+  allPlatformOrdersCache = { timestamp: now, orders };
+
+  if (!options.includeTest) {
+    orders = orders.filter((o) => !isTestOrderRecord(o));
+  }
+  return orders;
 };
 
 /**
@@ -990,6 +1028,7 @@ module.exports = {
   generateOrderId,
   getOrderById,
   getAllOrders,
+  getAllLiveOrders,
   getPaginatedOrders,
   getUserOrders,
   getStoreOrders,

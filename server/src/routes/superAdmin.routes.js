@@ -26,6 +26,8 @@ const {
   getInventoryHistory,
   getSuperAdminPaymentSettings,
   updateSuperAdminPaymentSettings,
+  getPlatformPayments,
+  exportPlatformPayments,
 } = require('../controllers/superAdmin.controller');
 
 const router = Router();
@@ -80,6 +82,8 @@ const {
 router.get('/settings', getSettings);
 router.get('/payment-settings', getSuperAdminPaymentSettings);
 router.put('/payment-settings', updateSuperAdminPaymentSettings);
+router.get('/payments/export', exportPlatformPayments);
+router.get('/payments', getPlatformPayments);
 router.get('/seo', getSuperAdminSeoSettings);
 router.put('/seo', updateSuperAdminSeoSettings);
 

@@ -56,6 +56,11 @@ const {
   submitRemittance,
 } = require('../services/firestore/remittance.firestore.service');
 
+const {
+  filterAndAggregatePayments,
+  generatePaymentsCsv,
+} = require('../services/paymentLedger.service');
+
 const notificationService = require('../services/notificationService');
 const { emitOrderStatusUpdate, emitInventoryUpdate, emitOrderCreated } = require('../socket');
 const { getTodayISTDateString } = require('../utils/etaCalculator');
@@ -2492,6 +2497,88 @@ const updateStoreBatchSettings = async (req, res, next) => {
   }
 };
 
+/**
+ * GET /api/v1/store-admin/payments
+ * Payments ledger with date range, method, status, search filter, summary KPIs, and backend pagination.
+ */
+const getStorePayments = async (req, res, next) => {
+  try {
+    const storeId = getEffectiveStoreId(req);
+    const {
+      startDate,
+      endDate,
+      paymentMethod,
+      paymentStatus,
+      search,
+      page = 1,
+      limit = 25,
+    } = req.query || {};
+
+    let allStoreOrders = await getStoreOrders(storeId);
+    allStoreOrders = allStoreOrders.filter((o) => !o.isMigrated);
+
+    const result = filterAndAggregatePayments({
+      orders: allStoreOrders,
+      startDate,
+      endDate,
+      paymentMethod,
+      paymentStatus,
+      search,
+      page,
+      limit,
+    });
+
+    res.status(200).json({
+      success: true,
+      orders: result.orders,
+      pagination: result.pagination,
+      summaryKpis: result.summaryKpis,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * GET /api/v1/store-admin/payments/export
+ * Download CSV formatted for Chartered Accountant (CA) tax & earnings reconciliation.
+ */
+const exportStorePayments = async (req, res, next) => {
+  try {
+    const storeId = getEffectiveStoreId(req);
+    const {
+      startDate,
+      endDate,
+      paymentMethod,
+      paymentStatus,
+      search,
+    } = req.query || {};
+
+    let allStoreOrders = await getStoreOrders(storeId);
+    allStoreOrders = allStoreOrders.filter((o) => !o.isMigrated);
+
+    const result = filterAndAggregatePayments({
+      orders: allStoreOrders,
+      startDate,
+      endDate,
+      paymentMethod,
+      paymentStatus,
+      search,
+      page: 1,
+      limit: 100000,
+    });
+
+    const csvData = generatePaymentsCsv(result.allFilteredOrders);
+    const filename = `teffes_${storeId}_payments_${startDate || 'all'}_to_${endDate || 'all'}.csv`;
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.status(200).send(csvData);
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getDashboardOverview,
   getOrders,
@@ -2526,4 +2613,6 @@ module.exports = {
   updateStoreBatchSettings,
   createManualOrder,
   modifyOrderItems,
+  getStorePayments,
+  exportStorePayments,
 };

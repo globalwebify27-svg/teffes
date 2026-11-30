@@ -25,9 +25,16 @@ const {
 
 const {
   getAllOrders: getAllOrdersFS,
+  getAllLiveOrders,
   getPaginatedOrders: getPaginatedOrdersFS,
+  getStoreOrders,
   getOrderById,
 } = require('../services/firestore/order.firestore.service');
+
+const {
+  filterAndAggregatePayments,
+  generatePaymentsCsv,
+} = require('../services/paymentLedger.service');
 
 const {
   getProducts,
@@ -1422,6 +1429,101 @@ const updateSuperAdminPaymentSettings = async (req, res, next) => {
   }
 };
 
+/**
+ * GET /api/v1/super-admin/payments
+ * Consolidated platform-wide payment ledger with store hub filter, date presets, method, status, search, summary KPIs, and backend pagination.
+ */
+const getPlatformPayments = async (req, res, next) => {
+  try {
+    const {
+      storeId,
+      startDate,
+      endDate,
+      paymentMethod,
+      paymentStatus,
+      search,
+      page = 1,
+      limit = 25,
+    } = req.query || {};
+
+    let rawOrders = [];
+    if (storeId && storeId !== 'all') {
+      rawOrders = await getStoreOrders(storeId);
+    } else {
+      rawOrders = await getAllLiveOrders();
+    }
+    rawOrders = rawOrders.filter((o) => !o.isMigrated);
+
+    const result = filterAndAggregatePayments({
+      orders: rawOrders,
+      storeId: storeId && storeId !== 'all' ? storeId : null,
+      startDate,
+      endDate,
+      paymentMethod,
+      paymentStatus,
+      search,
+      page,
+      limit,
+    });
+
+    res.status(200).json({
+      success: true,
+      orders: result.orders,
+      pagination: result.pagination,
+      summaryKpis: result.summaryKpis,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * GET /api/v1/super-admin/payments/export
+ * Download platform-wide CSV formatted for Chartered Accountant (CA).
+ */
+const exportPlatformPayments = async (req, res, next) => {
+  try {
+    const {
+      storeId,
+      startDate,
+      endDate,
+      paymentMethod,
+      paymentStatus,
+      search,
+    } = req.query || {};
+
+    let rawOrders = [];
+    if (storeId && storeId !== 'all') {
+      rawOrders = await getStoreOrders(storeId);
+    } else {
+      rawOrders = await getAllLiveOrders();
+    }
+    rawOrders = rawOrders.filter((o) => !o.isMigrated);
+
+    const result = filterAndAggregatePayments({
+      orders: rawOrders,
+      storeId: storeId && storeId !== 'all' ? storeId : null,
+      startDate,
+      endDate,
+      paymentMethod,
+      paymentStatus,
+      search,
+      page: 1,
+      limit: 100000,
+    });
+
+    const csvData = generatePaymentsCsv(result.allFilteredOrders);
+    const storeLabel = storeId && storeId !== 'all' ? `store_${storeId}` : 'platform';
+    const filename = `teffes_${storeLabel}_payments_${startDate || 'all'}_to_${endDate || 'all'}.csv`;
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.status(200).send(csvData);
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getPlatformDashboard,
   getStores,
@@ -1448,4 +1550,6 @@ module.exports = {
   getInventoryHistory,
   getSuperAdminPaymentSettings,
   updateSuperAdminPaymentSettings,
+  getPlatformPayments,
+  exportPlatformPayments,
 };

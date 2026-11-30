@@ -34,6 +34,8 @@ const {
   updateStoreBatchSettings,
   createManualOrder,
   modifyOrderItems,
+  getStorePayments,
+  exportStorePayments,
 } = require('../controllers/storeAdmin.controller');
 
 const router = Router();
@@ -110,5 +112,9 @@ router.delete('/cross-sell/:id', deleteCrossSellItem);
 
 // 9. Store-to-Store Inventory Transfers
 router.use('/transfers', require('./transfer.routes'));
+
+// 10. Payments Ledger & Accounting (CA Export)
+router.get('/payments/export', exportStorePayments);
+router.get('/payments', getStorePayments);
 
 module.exports = router;
