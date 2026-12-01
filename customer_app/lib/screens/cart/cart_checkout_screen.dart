@@ -9,6 +9,7 @@ import '../../core/utils/currency_formatter.dart';
 import '../../core/utils/page_transitions.dart';
 import '../../providers/cart_provider.dart';
 import '../../providers/location_provider.dart';
+import '../../widgets/common/address_form_sheet.dart';
 import '../../widgets/common/quantity_stepper.dart';
 import '../orders/order_tracking_screen.dart';
 import '../../core/constants/app_config.dart';
@@ -718,171 +719,21 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
   }
 
   void _showAddAddressDialog(BuildContext context, LocationProvider location) {
-    String selectedTag = 'Home';
-    final line1Controller = TextEditingController();
-    final line2Controller = TextEditingController();
-    final landmarkController = TextEditingController();
-    final pincodeController = TextEditingController();
-
-    showModalBottomSheet(
+    showUnifiedAddressFormSheet(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (context, setModalState) {
-            final bottomPadding = (MediaQuery.of(ctx).viewInsets.bottom > 0
-                ? MediaQuery.of(ctx).viewInsets.bottom
-                : MediaQuery.of(ctx).viewPadding.bottom) + AppDimensions.spaceMd;
-            return SafeArea(
-              bottom: true,
-              child: Padding(
-                padding: EdgeInsets.only(
-                  left: AppDimensions.spaceMd,
-                  right: AppDimensions.spaceMd,
-                  top: AppDimensions.spaceMd,
-                  bottom: bottomPadding,
-                ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text('Add New Delivery Address', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-                      IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(ctx)),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: ['Home', 'Office', 'Other'].map((tag) {
-                      final isSelected = selectedTag == tag;
-                      return Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: ChoiceChip(
-                          label: Text(tag),
-                          selected: isSelected,
-                          selectedColor: AppColors.primaryLight,
-                          labelStyle: TextStyle(
-                            color: isSelected ? AppColors.primaryMaroon : AppColors.textPrimary,
-                            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                          ),
-                          onSelected: (_) => setModalState(() => selectedTag = tag),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 12),
-                  // Field 1: House / Flat / Block / Floor No. (Mandatory)
-                  TextField(
-                    controller: line1Controller,
-                    decoration: InputDecoration(
-                      labelText: 'House / Flat / Block / Floor No. *',
-                      hintText: 'e.g. Flat 402, Block B, Panchawati Apts',
-                      filled: true,
-                      fillColor: AppColors.surfaceSubtle,
-                      border: OutlineInputBorder(borderRadius: AppDimensions.roundedMd, borderSide: BorderSide.none),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  // Field 2: Apartment / Road / Area / Locality (Mandatory)
-                  TextField(
-                    controller: line2Controller,
-                    decoration: InputDecoration(
-                      labelText: 'Apartment / Road / Area / Locality *',
-                      hintText: 'e.g. Doranda, Hinoo Main Road',
-                      filled: true,
-                      fillColor: AppColors.surfaceSubtle,
-                      border: OutlineInputBorder(borderRadius: AppDimensions.roundedMd, borderSide: BorderSide.none),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  // Field 3: 6-digit Pincode (Mandatory)
-                  TextField(
-                    controller: pincodeController,
-                    keyboardType: TextInputType.number,
-                    maxLength: 6,
-                    decoration: InputDecoration(
-                      counterText: '',
-                      labelText: 'Pincode (6 Digits) *',
-                      hintText: 'e.g. 834002',
-                      filled: true,
-                      fillColor: AppColors.surfaceSubtle,
-                      border: OutlineInputBorder(borderRadius: AppDimensions.roundedMd, borderSide: BorderSide.none),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  // Field 4: Landmark (Optional)
-                  TextField(
-                    controller: landmarkController,
-                    decoration: InputDecoration(
-                      labelText: 'Landmark (Optional)',
-                      hintText: 'e.g. Near CMPDI / Circular Road',
-                      filled: true,
-                      fillColor: AppColors.surfaceSubtle,
-                      border: OutlineInputBorder(borderRadius: AppDimensions.roundedMd, borderSide: BorderSide.none),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 48,
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(backgroundColor: AppColors.primaryMaroon),
-                      onPressed: () async {
-                        final l1 = line1Controller.text.trim();
-                        final l2 = line2Controller.text.trim();
-                        final pin = pincodeController.text.trim();
-
-                        if (l1.isEmpty) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Please enter House / Flat / Floor No.')),
-                          );
-                          return;
-                        }
-                        if (l2.isEmpty) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Please enter Apartment / Road / Area')),
-                          );
-                          return;
-                        }
-                        if (pin.length != 6 || int.tryParse(pin) == null) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Please enter a valid 6-digit pincode')),
-                          );
-                          return;
-                        }
-
-                        await location.addAddress(
-                          tag: selectedTag,
-                          line1: l1,
-                          line2: l2,
-                          landmark: landmarkController.text.trim(),
-                          pincode: pin,
-                          city: 'Ranchi',
-                        );
-                        if (ctx.mounted) Navigator.pop(ctx);
-                        _fetchStores();
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Address saved & selected for delivery!')),
-                          );
-                        }
-                      },
-                      child: const Text('Save Address', style: TextStyle(fontWeight: FontWeight.w800, color: Colors.white)),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+      location: location,
+      title: 'Add New Delivery Address',
+      submitLabel: 'Save Address',
+      onSaved: () {
+        _fetchStores();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Address saved & selected for delivery!')),
           );
-        },
-      );
-    },
-  );
-}
+        }
+      },
+    );
+  }
 
   void _showAddressPicker(BuildContext context, LocationProvider location) {
     location.fetchAddresses();

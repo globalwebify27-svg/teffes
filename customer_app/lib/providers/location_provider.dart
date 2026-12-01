@@ -644,14 +644,16 @@ class LocationProvider with ChangeNotifier {
     final cleanPin = pincode.replaceAll(RegExp(r'\D'), '').trim();
     double? lat = latitude;
     double? lng = longitude;
-    String resolvedCity = city;
+    String resolvedCity = city.trim().isNotEmpty ? city.trim() : 'Ranchi';
 
     if ((lat == null || lng == null) && cleanPin.isNotEmpty) {
-      final geo = await geocodeAddress(pincode: cleanPin, address: line1, city: city);
+      final geo = await geocodeAddress(pincode: cleanPin, address: line1, city: resolvedCity);
       if (geo != null) {
         lat = geo['latitude'] as double?;
         lng = geo['longitude'] as double?;
-        if (geo['city'] != null) resolvedCity = geo['city'].toString();
+        if (city.trim().isEmpty && geo['city'] != null && geo['city'].toString() != 'Unknown') {
+          resolvedCity = geo['city'].toString();
+        }
       }
     }
 
@@ -748,14 +750,16 @@ class LocationProvider with ChangeNotifier {
     final cleanPin = pincode.replaceAll(RegExp(r'\D'), '').trim();
     double? lat = latitude;
     double? lng = longitude;
-    String resolvedCity = city;
+    String resolvedCity = city.trim().isNotEmpty ? city.trim() : 'Ranchi';
 
     if ((lat == null || lng == null) && cleanPin.isNotEmpty) {
-      final geo = await geocodeAddress(pincode: cleanPin, address: line1, city: city);
+      final geo = await geocodeAddress(pincode: cleanPin, address: line1, city: resolvedCity);
       if (geo != null) {
         lat = geo['latitude'] as double?;
         lng = geo['longitude'] as double?;
-        if (geo['city'] != null) resolvedCity = geo['city'].toString();
+        if (city.trim().isEmpty && geo['city'] != null && geo['city'].toString() != 'Unknown') {
+          resolvedCity = geo['city'].toString();
+        }
       }
     }
 

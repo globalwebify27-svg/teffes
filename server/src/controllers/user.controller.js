@@ -193,10 +193,14 @@ const addAddress = async (req, res, next) => {
 
     const addresses = Array.isArray(user.addresses) ? [...user.addresses] : [];
     const newAddressId = `addr_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    const resolvedCity = typeof req.body.city === 'string' && req.body.city.trim()
+      ? req.body.city.trim()
+      : 'Ranchi';
     const newAddress = {
       id: newAddressId,
       _id: newAddressId,
       ...req.body,
+      city: resolvedCity,
     };
 
     if (newAddress.isDefault || addresses.length === 0) {
@@ -233,9 +237,14 @@ const updateAddress = async (req, res, next) => {
       addresses.forEach((a) => (a.isDefault = false));
     }
 
+    const resolvedCity = req.body.city !== undefined
+      ? (typeof req.body.city === 'string' && req.body.city.trim() ? req.body.city.trim() : 'Ranchi')
+      : (addresses[targetIdx].city || 'Ranchi');
+
     addresses[targetIdx] = {
       ...addresses[targetIdx],
       ...req.body,
+      city: resolvedCity,
       id: addresses[targetIdx].id || addresses[targetIdx]._id,
       _id: addresses[targetIdx]._id || addresses[targetIdx].id,
     };
