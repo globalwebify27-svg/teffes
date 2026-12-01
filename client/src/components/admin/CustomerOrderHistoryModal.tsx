@@ -96,13 +96,17 @@ export default function CustomerOrderHistoryModal({
     }
   };
 
-  const totalCount = orders.length || customer.totalOrders || customer.orders || 0;
-  const lifetimeSpent = orders.reduce((sum, o) => {
-    if (o.status !== "Cancelled" && o.paymentStatus !== "Failed") {
-      return sum + (Number(o.amount != null ? o.amount : o.totalAmount) || 0);
-    }
-    return sum;
-  }, 0) || Number(customer.totalSpent) || 0;
+  const validOrders = orders.filter(
+    (o) => o.status !== "Cancelled" && o.status !== "Rejected" && o.paymentStatus !== "Failed"
+  );
+  const cancelledCount = orders.length - validOrders.length;
+
+  const totalCount = loading
+    ? Number(customer.totalOrders ?? customer.orders ?? 0)
+    : validOrders.length;
+  const lifetimeSpent = loading
+    ? Number(customer.totalSpent) || 0
+    : validOrders.reduce((sum, o) => sum + (Number(o.amount != null ? o.amount : o.totalAmount) || 0), 0);
 
   const aov = totalCount > 0 ? Math.round(lifetimeSpent / totalCount) : 0;
 
@@ -244,8 +248,15 @@ export default function CustomerOrderHistoryModal({
             </div>
           ) : (
             <div className="space-y-3">
-              <div className="flex items-center justify-between text-xs text-[#73695b] px-1 font-semibold">
-                <span>All Placed Orders ({orders.length})</span>
+              <div className="flex items-center justify-between text-xs text-[#73695b] px-1 font-semibold flex-wrap gap-1">
+                <span>
+                  All Placed Orders ({orders.length})
+                  {cancelledCount > 0 && (
+                    <span className="ml-1.5 text-[11px] font-medium text-[#78716c]">
+                      ({validOrders.length} Valid • {cancelledCount} Cancelled/Failed)
+                    </span>
+                  )}
+                </span>
                 <span className="text-[11px]">Sorted: Newest First</span>
               </div>
 
