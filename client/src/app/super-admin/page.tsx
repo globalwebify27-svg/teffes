@@ -51,7 +51,7 @@ const TABS = [
   { key: "banners", label: "Hero Banners", icon: "view_carousel", sub: "Promotional hero carousels and marketing banners on the home screen" },
   { key: "popups", label: "Promotional Pop-ups", icon: "campaign", sub: "Marketing alerts, modal pop-ups, and targeted announcements for storefront" },
   { key: "seo", label: "Homepage SEO", icon: "travel_explore", sub: "Search engine metadata, Open Graph tags, canonical URL, and JSON-LD structured data" },
-  { key: "payments", label: "Payments & Accounting", icon: "payments", sub: "Platform earnings, payment reconciliation, and CA export" },
+  { key: "payments", label: "Payments & Accounting", icon: "payments", sub: "Platform earnings, payment reconciliation, and transaction export" },
 ];
 
 // ─── Reusable UI pieces ────────────────────────────────────────────────────────
@@ -7852,8 +7852,8 @@ function SuperAdminPaymentsTab() {
             transition: "all 120ms ease",
           }}
         >
-          <span className="material-symbols-outlined text-[18px]">account_balance</span>
-          <span>Earnings & CA Ledger</span>
+          <span className="material-symbols-outlined text-[18px]">receipt_long</span>
+          <span>Transaction Details</span>
         </button>
 
         <button
@@ -7959,12 +7959,11 @@ export default function SuperAdminPage() {
         flexShrink: 0,
         position: "sticky",
         top: 0,
-        height: "100vh",
-        overflowY: "auto",
-        overflowX: "hidden",
+        height: "100dvh",
+        overflow: "hidden",
       }}>
-        {/* Logo */}
-        <div style={{ padding: "16px", borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
+        {/* Logo (Fixed Header) */}
+        <div style={{ padding: "16px", borderBottom: "1px solid rgba(255,255,255,0.08)", flexShrink: 0 }}>
           <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
             <img
               src="/teffes-logo-white.png"
@@ -7981,8 +7980,8 @@ export default function SuperAdminPage() {
           </div>
         </div>
 
-        {/* Nav Items */}
-        <nav style={{ flex: 1, padding: "12px 8px" }}>
+        {/* Nav Items (Scrollable Middle Section) */}
+        <nav className="admin-sidebar-nav" style={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", padding: "12px 8px" }}>
           {TABS.map(tab => {
             const isActive = activeTab === tab.key;
             return (
@@ -8017,8 +8016,8 @@ export default function SuperAdminPage() {
           })}
         </nav>
 
-        {/* Collapse Toggle + User Info / Sign Out */}
-        <div style={{ padding: "12px 8px", borderTop: "1px solid rgba(255,255,255,0.08)" }}>
+        {/* Collapse Toggle + User Info / Sign Out (Fixed Footer) */}
+        <div style={{ padding: "12px 8px", borderTop: "1px solid rgba(255,255,255,0.08)", flexShrink: 0 }}>
 
           {/* User info — only when expanded */}
           {!sidebarCollapsed && (

@@ -9847,12 +9847,11 @@ export default function StoreAdminPage() {
         flexShrink: 0,
         position: "sticky",
         top: 0,
-        height: "100vh",
-        overflowY: "auto",
-        overflowX: "hidden",
+        height: "100dvh",
+        overflow: "hidden",
       }}>
-        {/* Logo */}
-        <div style={{ padding: "16px", borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
+        {/* Logo (Fixed Header) */}
+        <div style={{ padding: "16px", borderBottom: "1px solid rgba(255,255,255,0.08)", flexShrink: 0 }}>
           <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
             <img
               src="/teffes-logo-white.png"
@@ -9869,8 +9868,8 @@ export default function StoreAdminPage() {
           </div>
         </div>
 
-        {/* Nav Items */}
-        <nav style={{ flex: 1, padding: "12px 8px" }}>
+        {/* Nav Items (Scrollable Middle Section) */}
+        <nav className="admin-sidebar-nav" style={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", padding: "12px 8px" }}>
           {TABS.map(tab => {
             const isActive = activeTab === tab.key;
             return (
@@ -9905,8 +9904,8 @@ export default function StoreAdminPage() {
           })}
         </nav>
 
-        {/* Collapse Toggle + User Info / Sign Out */}
-        <div style={{ padding: "12px 8px", borderTop: "1px solid rgba(255,255,255,0.08)" }}>
+        {/* Collapse Toggle + User Info / Sign Out (Fixed Footer) */}
+        <div style={{ padding: "12px 8px", borderTop: "1px solid rgba(255,255,255,0.08)", flexShrink: 0 }}>
           {/* User info — only when expanded */}
           {!sidebarCollapsed && (
             <div style={{ padding: "10px", background: "rgba(255,255,255,0.07)", borderRadius: "10px", marginBottom: "8px", textAlign: "center" }}>
