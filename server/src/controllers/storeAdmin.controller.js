@@ -1488,10 +1488,11 @@ const getAggregatedStoreCustomers = async (storeId) => {
   const map = new Map();
 
   for (const o of orders) {
-    // Exclude cancelled and failed payment orders
-    if (o.status === 'Cancelled' || o.paymentStatus === 'Failed') continue;
+    // Exclude cancelled, rejected, and failed payment orders
+    if (o.status === 'Cancelled' || o.status === 'Rejected' || o.paymentStatus === 'Failed') continue;
 
-    const rawPhone = o.customer?.phone || '';
+    const oId = String(o.orderId || o.id || o._id || '');
+    const rawPhone = o.customer?.phone || o.customerPhone || o.phone || '';
     const cleanPhone = String(rawPhone).replace(/\D/g, '').slice(-10);
     const key = cleanPhone || rawPhone || 'Unknown';
 
@@ -1500,6 +1501,8 @@ const getAggregatedStoreCustomers = async (storeId) => {
     const orderDate = orderDateMs ? new Date(orderDateMs) : null;
 
     if (!map.has(key)) {
+      const orderIdsSet = new Set();
+      if (oId) orderIdsSet.add(oId);
       map.set(key, {
         id: `CUST-${cleanPhone || o.customer?.userId || key}`,
         name: o.customer?.name || 'Customer',
@@ -1511,12 +1514,16 @@ const getAggregatedStoreCustomers = async (storeId) => {
         lastOrder: orderDateMs ? formatDDMMYYYY_IST(orderDateMs) : '',
         lastOrderDate: orderDate ? orderDate.toISOString() : '',
         _lastOrderMs: orderDateMs,
+        _orderIds: orderIdsSet,
       });
     } else {
       const entry = map.get(key);
-      entry.orders += 1;
-      entry.totalOrders = entry.orders;
-      entry.totalSpent = Math.round((entry.totalSpent + amt) * 100) / 100;
+      if (!oId || !entry._orderIds.has(oId)) {
+        if (oId) entry._orderIds.add(oId);
+        entry.orders += 1;
+        entry.totalOrders = entry.orders;
+        entry.totalSpent = Math.round((entry.totalSpent + amt) * 100) / 100;
+      }
 
       // Keep most descriptive name if current name is generic
       const genericNames = ['verified gourmet user', 'valued customer', 'customer'];
@@ -1541,6 +1548,7 @@ const getAggregatedStoreCustomers = async (storeId) => {
   }
 
   const customers = Array.from(map.values()).map((c) => {
+    delete c._orderIds;
     const lastMs = c._lastOrderMs || null;
     c._lastOrderMs = lastMs; // Retain for dynamic sorting
     c.totalSpent = Math.round(c.totalSpent * 100) / 100;
@@ -1775,10 +1783,16 @@ const getCustomerOrderHistory = async (req, res, next) => {
     // Fetch all store orders (live + historical migrated)
     const allOrders = await getStoreOrders(storeId, null, { includeMigrated: true });
 
-    // Filter by customer phone
+    // Filter by customer phone and deduplicate by orderId
+    const seenOrderIds = new Set();
     const customerOrders = (allOrders || []).filter((o) => {
+      if (o.isTest) return false;
       const p = String(o.customer?.phone || o.customerPhone || o.phone || '').replace(/\D/g, '').slice(-10);
-      return p === cleanPhone;
+      if (p !== cleanPhone) return false;
+      const oId = String(o.orderId || o.id || o._id || '');
+      if (oId && seenOrderIds.has(oId)) return false;
+      if (oId) seenOrderIds.add(oId);
+      return true;
     });
 
     // Sort newest first
@@ -1792,12 +1806,17 @@ const getCustomerOrderHistory = async (req, res, next) => {
     let customerName = '';
     let customerAddress = '';
     let totalSpent = 0;
+    let validOrdersCount = 0;
+    let cancelledOrdersCount = 0;
     const genericNames = ['verified gourmet user', 'valued customer', 'customer'];
 
     for (const o of customerOrders) {
-      if (o.status !== 'Cancelled' && o.paymentStatus !== 'Failed') {
+      if (o.status !== 'Cancelled' && o.status !== 'Rejected' && o.paymentStatus !== 'Failed') {
         const amt = Number(o.amount != null ? o.amount : o.totalAmount) || 0;
         totalSpent += amt;
+        validOrdersCount += 1;
+      } else {
+        cancelledOrdersCount += 1;
       }
       const oName = (o.customer?.name || '').trim();
       if (oName && (!customerName || genericNames.includes(customerName.toLowerCase()))) {
@@ -1815,7 +1834,9 @@ const getCustomerOrderHistory = async (req, res, next) => {
       cleanPhone,
       customerName: customerName || 'Valued Customer',
       customerAddress: customerAddress || 'Ranchi',
-      totalOrders: customerOrders.length,
+      totalOrders: validOrdersCount,
+      allOrdersCount: customerOrders.length,
+      cancelledOrdersCount,
       totalSpent: Math.round(totalSpent * 100) / 100,
       orders: customerOrders,
     });

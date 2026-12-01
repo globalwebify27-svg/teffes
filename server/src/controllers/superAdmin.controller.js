@@ -753,15 +753,15 @@ const getAggregatedPlatformCustomers = async () => {
 
   const [users, allOrders] = await Promise.all([
     queryDocs('users', (ref) => ref.where('role', '==', 'customer')),
-    getAllOrdersFS({ includeTest: false }),
+    getAllOrdersFS({ includeTest: false, includeMigrated: true }),
   ]);
 
   // Exclude test users from platform directory
   const activeUsers = users.filter((u) => !u.isTest && u.role === 'customer');
 
-  // Filter valid orders: exclude cancelled and failed payments
+  // Filter valid orders: exclude cancelled, rejected, and failed payments
   const validOrders = allOrders.filter(
-    (o) => !o.isTest && o.status !== 'Cancelled' && o.paymentStatus !== 'Failed'
+    (o) => !o.isTest && o.status !== 'Cancelled' && o.status !== 'Rejected' && o.paymentStatus !== 'Failed'
   );
 
   const customerMap = new Map();
@@ -826,7 +826,7 @@ const getAggregatedPlatformCustomers = async () => {
   for (const o of validOrders) {
     const oId = String(o.orderId || o.id || o._id || '');
     const amt = Number(o.amount != null ? o.amount : o.totalAmount) || 0;
-    const rawPhone = o.customer?.phone || '';
+    const rawPhone = o.customer?.phone || o.customerPhone || o.phone || '';
     const oPhone = String(rawPhone).replace(/\D/g, '').slice(-10);
     const oUserId = o.customer?.userId ? String(o.customer.userId).trim() : null;
 
@@ -1138,9 +1138,15 @@ const getCustomerOrderHistory = async (req, res, next) => {
     }
 
     const allOrders = await getAllOrdersFS({ includeTest: false, includeMigrated: true });
+    const seenOrderIds = new Set();
     const customerOrders = (allOrders || []).filter((o) => {
+      if (o.isTest) return false;
       const p = String(o.customer?.phone || o.customerPhone || o.phone || '').replace(/\D/g, '').slice(-10);
-      return p === cleanPhone;
+      if (p !== cleanPhone) return false;
+      const oId = String(o.orderId || o.id || o._id || '');
+      if (oId && seenOrderIds.has(oId)) return false;
+      if (oId) seenOrderIds.add(oId);
+      return true;
     });
 
     customerOrders.sort((a, b) => {
@@ -1152,12 +1158,17 @@ const getCustomerOrderHistory = async (req, res, next) => {
     let customerName = '';
     let customerAddress = '';
     let totalSpent = 0;
+    let validOrdersCount = 0;
+    let cancelledOrdersCount = 0;
     const genericNames = ['verified gourmet user', 'valued customer', 'customer'];
 
     for (const o of customerOrders) {
-      if (o.status !== 'Cancelled' && o.paymentStatus !== 'Failed') {
+      if (o.status !== 'Cancelled' && o.status !== 'Rejected' && o.paymentStatus !== 'Failed') {
         const amt = Number(o.amount != null ? o.amount : o.totalAmount) || 0;
         totalSpent += amt;
+        validOrdersCount += 1;
+      } else {
+        cancelledOrdersCount += 1;
       }
       const oName = (o.customer?.name || '').trim();
       if (oName && (!customerName || genericNames.includes(customerName.toLowerCase()))) {
@@ -1175,7 +1186,9 @@ const getCustomerOrderHistory = async (req, res, next) => {
       cleanPhone,
       customerName: customerName || 'Valued Customer',
       customerAddress: customerAddress || 'Ranchi',
-      totalOrders: customerOrders.length,
+      totalOrders: validOrdersCount,
+      allOrdersCount: customerOrders.length,
+      cancelledOrdersCount,
       totalSpent: Math.round(totalSpent * 100) / 100,
       orders: customerOrders,
     });
