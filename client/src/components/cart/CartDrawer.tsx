@@ -2641,42 +2641,81 @@ export default function CartDrawer() {
 
                   {/* Add New Address Form */}
                   {showAddAddressForm && (
-                    <form onSubmit={handleAddNewAddress} className="bg-gray-50 p-3.5 rounded-xl border border-gray-200 space-y-3 mb-3 text-xs">
-                      <div className="grid grid-cols-2 gap-2">
-                        <select
-                          value={newAddress.tag}
-                          onChange={(e) => setNewAddress({ ...newAddress, tag: e.target.value })}
-                          className="p-2 rounded-lg border border-gray-300 bg-white"
-                        >
-                          <option value="Home">Home</option>
-                          <option value="Work">Work</option>
-                          <option value="Other">Other</option>
-                        </select>
+                    <form onSubmit={handleAddNewAddress} className="bg-gray-50 p-3.5 rounded-xl border border-gray-200 space-y-2.5 mb-3 text-xs">
+                      <div>
+                        <label className="text-[11px] font-bold text-gray-600 block mb-1">Save Address As</label>
+                        <div className="flex gap-2">
+                          {["Home", "Work", "Other"].map((tag) => (
+                            <button
+                              key={tag}
+                              type="button"
+                              onClick={() => setNewAddress({ ...newAddress, tag })}
+                              className={`flex-1 py-1.5 px-2.5 rounded-lg text-xs font-bold transition-all border cursor-pointer ${
+                                newAddress.tag === tag
+                                  ? "bg-primary text-white border-primary shadow-xs"
+                                  : "bg-white text-gray-700 border-gray-300 hover:border-gray-400"
+                              }`}
+                            >
+                              {tag}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="text-[11px] font-bold text-gray-600 block mb-1">
+                          House / Flat / Block / Street *
+                        </label>
                         <input
                           type="text"
                           required
-                          placeholder="Pincode"
-                          value={newAddress.pincode}
-                          onChange={(e) => setNewAddress({ ...newAddress, pincode: e.target.value })}
-                          className="p-2 rounded-lg border border-gray-300 bg-white"
+                          placeholder="e.g. Flat 302, Shivalik Heights, Harmu Road"
+                          value={newAddress.line1}
+                          onChange={(e) => setNewAddress({ ...newAddress, line1: e.target.value })}
+                          className="w-full p-2 rounded-lg border border-gray-300 bg-white focus:border-primary focus:outline-none"
                         />
                       </div>
-                      <input
-                        type="text"
-                        required
-                        placeholder="House / Flat / Street"
-                        value={newAddress.line1}
-                        onChange={(e) => setNewAddress({ ...newAddress, line1: e.target.value })}
-                        className="w-full p-2 rounded-lg border border-gray-300 bg-white"
-                      />
-                      <input
-                        type="text"
-                        placeholder="Landmark (Optional)"
-                        value={newAddress.line2}
-                        onChange={(e) => setNewAddress({ ...newAddress, line2: e.target.value })}
-                        className="w-full p-2 rounded-lg border border-gray-300 bg-white"
-                      />
-                      <div className="flex justify-end gap-2">
+
+                      <div>
+                        <label className="text-[11px] font-bold text-gray-600 block mb-1">
+                          Landmark / Area (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="e.g. Near Kishore Ganj Chowk"
+                          value={newAddress.line2}
+                          onChange={(e) => setNewAddress({ ...newAddress, line2: e.target.value })}
+                          className="w-full p-2 rounded-lg border border-gray-300 bg-white focus:border-primary focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="text-[11px] font-bold text-gray-600 block mb-1">City *</label>
+                          <input
+                            type="text"
+                            required
+                            placeholder="e.g. Ranchi"
+                            value={newAddress.city}
+                            onChange={(e) => setNewAddress({ ...newAddress, city: e.target.value })}
+                            className="w-full p-2 rounded-lg border border-gray-300 bg-white focus:border-primary focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[11px] font-bold text-gray-600 block mb-1">Pincode *</label>
+                          <input
+                            type="text"
+                            required
+                            maxLength={6}
+                            placeholder="e.g. 834001"
+                            value={newAddress.pincode}
+                            onChange={(e) => setNewAddress({ ...newAddress, pincode: e.target.value.replace(/\D/g, "") })}
+                            className="w-full p-2 rounded-lg border border-gray-300 bg-white focus:border-primary focus:outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex justify-end gap-2 pt-1">
                         <button
                           type="button"
                           onClick={() => setShowAddAddressForm(false)}
@@ -2686,9 +2725,10 @@ export default function CartDrawer() {
                         </button>
                         <button
                           type="submit"
-                          className="px-3 py-1.5 bg-primary text-white font-bold rounded-lg cursor-pointer border-none"
+                          disabled={isSavingAddress}
+                          className="px-3 py-1.5 bg-primary text-white font-bold rounded-lg cursor-pointer border-none disabled:opacity-50"
                         >
-                          Save Address
+                          {isSavingAddress ? "Saving…" : "Save Address"}
                         </button>
                       </div>
                     </form>
