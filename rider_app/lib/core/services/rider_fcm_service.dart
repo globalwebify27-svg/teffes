@@ -179,13 +179,17 @@ class RiderFcmService {
 
   /// Sync token on rider login
   Future<void> syncUserSession() async {
-    if (_currentToken != null) {
-      await _registerRiderToken(_currentToken!);
-    } else {
-      _currentToken = await FirebaseMessaging.instance.getToken();
+    try {
       if (_currentToken != null) {
         await _registerRiderToken(_currentToken!);
+      } else {
+        _currentToken = await FirebaseMessaging.instance.getToken();
+        if (_currentToken != null) {
+          await _registerRiderToken(_currentToken!);
+        }
       }
+    } catch (e) {
+      debugPrint('[Rider FCM] syncUserSession non-fatal error: $e');
     }
   }
 

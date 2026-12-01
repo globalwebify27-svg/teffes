@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/constants/api_endpoints.dart';
@@ -74,7 +75,10 @@ class RiderAuthProvider with ChangeNotifier {
           _rider = RiderUserModel.fromJson(res.data['user']);
         }
 
-        await RiderFcmService.instance.syncUserSession();
+        // Sync FCM token in background without blocking login
+        RiderFcmService.instance.syncUserSession().catchError((e) {
+          debugPrint('[RiderAuth] Non-fatal FCM sync error: $e');
+        });
 
         _isLoading = false;
         notifyListeners();
@@ -85,8 +89,24 @@ class RiderAuthProvider with ChangeNotifier {
         notifyListeners();
         return false;
       }
+    } on DioException catch (e) {
+      final serverMsg = e.response?.data is Map ? e.response?.data['message']?.toString() : null;
+      if (serverMsg != null && serverMsg.isNotEmpty) {
+        _errorMessage = serverMsg;
+      } else if (e.type == DioExceptionType.connectionTimeout ||
+          e.type == DioExceptionType.receiveTimeout ||
+          e.type == DioExceptionType.sendTimeout ||
+          e.type == DioExceptionType.connectionError) {
+        _errorMessage = 'Cannot reach server (${ApiEndpoints.baseUrl}). Check internet connection.';
+      } else {
+        _errorMessage = 'Login error (${e.response?.statusCode ?? e.type.name}). Please try again.';
+      }
+      _isLoading = false;
+      notifyListeners();
+      return false;
     } catch (e) {
-      _errorMessage = 'Unable to connect to TeFFe dispatch server. Check credentials.';
+      debugPrint('[RiderAuth] Unexpected login error: $e');
+      _errorMessage = 'Unexpected login error. Please try again.';
       _isLoading = false;
       notifyListeners();
       return false;
