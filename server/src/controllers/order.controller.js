@@ -31,6 +31,7 @@ const {
   requestReturn: requestReturnFS,
 } = require('../services/firestore/return.firestore.service');
 const notificationService = require('../services/notificationService');
+const whatsappService = require('../services/whatsappService');
 const { emitOrderCreated, emitOrderStatusUpdate, emitReturnCreated } = require('../socket');
 const {
   calculateTargetDeliveryTime,
@@ -583,6 +584,18 @@ const createOrder = async (req, res, next) => {
       }).catch(() => {});
     } catch (_) {}
 
+    // Dispatch durable AiSensy WhatsApp confirmations (Customer + Store Admin)
+    // Skip if order is still Draft/PendingPayment or Payment Failed
+    if (
+      orderPayload.status !== 'Draft' &&
+      orderPayload.status !== 'PendingPayment' &&
+      orderPayload.paymentStatus !== 'Failed'
+    ) {
+      whatsappService.notifyOrderCreated(orderPayload).catch((wErr) => {
+        console.warn('[WhatsApp] createOrder dispatch warning:', wErr.message);
+      });
+    }
+
     res.status(201).json({
       success: true,
       message: 'Order created successfully',
@@ -780,12 +793,19 @@ const verifyPayment = async (req, res, next) => {
     }
 
     if (order) {
+      const wasAlreadyPaid = order.paymentStatus === 'Paid';
       const targetId = order.id || order.orderId;
       const updates = { paymentStatus: 'Paid', updatedAt: new Date().toISOString() };
       if (razorpayPaymentId) updates.razorpayPaymentId = razorpayPaymentId;
       if (razorpayOrderId) updates.razorpayOrderId = razorpayOrderId;
       await updateDoc('orders', targetId, updates);
       Object.assign(order, updates);
+
+      if (!wasAlreadyPaid) {
+        whatsappService.notifyOrderCreated(order).catch((wErr) => {
+          console.warn('[WhatsApp] verifyPayment dispatch warning:', wErr.message);
+        });
+      }
     }
 
     res.status(200).json({ success: true, message: 'Payment verified', order });

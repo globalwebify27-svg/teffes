@@ -12,6 +12,7 @@ const {
   getDoc,
 } = require('../lib/firestore');
 const notificationService = require('../services/notificationService');
+const whatsappService = require('../services/whatsappService');
 const { emitOrderStatusUpdate, emitOrderCreated } = require('../socket');
 const { getPaymentSettings } = require('../services/firestore/siteSettings.firestore.service');
 
@@ -265,6 +266,7 @@ const handlePayUWebhook = async (req, res, next) => {
 
       const order = matchingOrders[0] || null;
       if (order) {
+        const wasAlreadyPaid = order.paymentStatus === 'Paid';
         const docId = order.orderId || order.id;
         const updates = {
           paymentStatus: 'Paid',
@@ -279,6 +281,13 @@ const handlePayUWebhook = async (req, res, next) => {
         const updatedOrder = { ...order, ...updates };
         emitOrderStatusUpdate(docId, updatedOrder);
         emitOrderCreated(updatedOrder);
+
+        // Trigger AiSensy WhatsApp order confirmation ONLY on first valid transition to Paid
+        if (!wasAlreadyPaid) {
+          whatsappService.notifyOrderCreated(updatedOrder).catch((wErr) => {
+            console.warn('[WhatsApp] PayU Webhook dispatch warning:', wErr.message);
+          });
+        }
 
         if (order.customer?.userId) {
           notificationService.sendToUser(order.customer.userId, {

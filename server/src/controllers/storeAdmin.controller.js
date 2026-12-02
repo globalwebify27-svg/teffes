@@ -62,6 +62,7 @@ const {
 } = require('../services/paymentLedger.service');
 
 const notificationService = require('../services/notificationService');
+const whatsappService = require('../services/whatsappService');
 const { emitOrderStatusUpdate, emitInventoryUpdate, emitOrderCreated } = require('../socket');
 const { getTodayISTDateString } = require('../utils/etaCalculator');
 
@@ -654,6 +655,13 @@ const updateOrderStatus = async (req, res, next) => {
       }
     }
 
+    // Dispatch AiSensy WhatsApp delivery notifications ONLY when genuinely transitioning into Delivered
+    if (status === 'Delivered' && updatedResult.previousStatus !== 'Delivered') {
+      whatsappService.notifyOrderDelivered(updatedOrder).catch((wErr) => {
+        console.warn('[WhatsApp] StoreAdmin Delivered dispatch warning:', wErr.message);
+      });
+    }
+
     res.status(200).json({
       success: true,
       message: `Order status advanced to ${status}`,
@@ -1200,6 +1208,11 @@ const createManualOrder = async (req, res, next) => {
         },
       }).catch(() => {});
     }
+
+    // Dispatch AiSensy WhatsApp confirmation (Customer + Store Admin) for manual order
+    whatsappService.notifyOrderCreated(orderPayload).catch((wErr) => {
+      console.warn('[WhatsApp] createManualOrder dispatch warning:', wErr.message);
+    });
 
     res.status(201).json({
       success: true,

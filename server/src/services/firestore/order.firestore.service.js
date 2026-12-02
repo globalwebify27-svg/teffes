@@ -628,6 +628,7 @@ const updateOrderStatus = async (orderId, newStatus, actor = null, note = '') =>
   }
 
   const targetDocId = order.id || order._id || cleanOrderId;
+  const previousStatus = order.status;
 
   const now = new Date().toISOString();
   const timeline = Array.isArray(order.timeline) ? [...order.timeline] : [];
@@ -655,6 +656,7 @@ const updateOrderStatus = async (orderId, newStatus, actor = null, note = '') =>
   invalidateStoreOrdersCache(order.storeId);
   return {
     success: true,
+    previousStatus,
     order: {
       ...order,
       ...updates,

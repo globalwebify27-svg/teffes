@@ -623,6 +623,10 @@ function StoresTab() {
     status: "Active",
     pickupEnabled: true,
     deliveryEnabled: true,
+    whatsappSettings: {
+      enabled: true,
+      recipientNumber: "",
+    },
   };
 
   const [showAddStoreModal, setShowAddStoreModal] = useState(false);
@@ -676,6 +680,10 @@ function StoresTab() {
         status: editingStore.status,
         pickupEnabled: editingStore.pickupEnabled,
         deliveryEnabled: editingStore.deliveryEnabled,
+        whatsappSettings: {
+          enabled: editingStore.whatsappSettings?.enabled !== false,
+          recipientNumber: (editingStore.whatsappSettings?.recipientNumber || "").trim(),
+        },
       });
       fetchStores();
       setEditingStore(null);
@@ -739,7 +747,41 @@ function StoresTab() {
                   <td style={{ padding: "14px 16px", color: "#423b32" }}>{s.city}</td>
                   <td style={{ padding: "14px 16px", color: "#423b32" }}>{s.admin || "—"}</td>
                   <td style={{ padding: "14px 16px", fontWeight: 700, color: "#941717" }}>{s.orders || 0}</td>
-                  <td style={{ padding: "14px 16px", color: "#423b32" }}>{s.phone || "—"}</td>
+                  <td style={{ padding: "14px 16px", color: "#423b32" }}>
+                    <div>{s.phone || "—"}</div>
+                    <div style={{ marginTop: "4px" }}>
+                      {s.whatsappSettings?.enabled !== false ? (
+                        <span style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "4px",
+                          fontSize: "0.7rem",
+                          fontWeight: 700,
+                          color: "#047857",
+                          background: "#ecfdf5",
+                          border: "1px solid #a7f3d0",
+                          padding: "1px 6px",
+                          borderRadius: "6px",
+                        }}>
+                          WA: {s.whatsappSettings?.recipientNumber || s.phone || "No Number"}
+                        </span>
+                      ) : (
+                        <span style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          fontSize: "0.7rem",
+                          fontWeight: 700,
+                          color: "#6b7280",
+                          background: "#f3f4f6",
+                          border: "1px solid #e5e7eb",
+                          padding: "1px 6px",
+                          borderRadius: "6px",
+                        }}>
+                          WA: Off
+                        </span>
+                      )}
+                    </div>
+                  </td>
                   <td style={{ padding: "14px 16px" }}><Badge label={s.status} color={s.status === "Active" ? "#059669" : "#d97706"} /></td>
                   <td style={{ padding: "14px 16px", whiteSpace: "nowrap" }}>
                     <div style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
@@ -756,6 +798,10 @@ function StoresTab() {
                             status: s.status || "Active",
                             pickupEnabled: s.pickupEnabled !== false,
                             deliveryEnabled: s.deliveryEnabled !== false,
+                            whatsappSettings: {
+                              enabled: s.whatsappSettings?.enabled !== false,
+                              recipientNumber: s.whatsappSettings?.recipientNumber || "",
+                            },
                           });
                         }}
                         title="Edit Store"
@@ -908,6 +954,38 @@ function StoresTab() {
                   <span>Store Pickup Enabled</span>
                 </label>
               </div>
+
+              {/* WhatsApp Order Alerts Configuration */}
+              <div style={{ padding: "12px", borderRadius: "10px", border: "1px solid #a7f3d0", background: "#ecfdf5", display: "flex", flexDirection: "column", gap: "8px" }}>
+                <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "0.85rem", fontWeight: 700, cursor: "pointer", color: "#065f46" }}>
+                  <input
+                    type="checkbox"
+                    checked={newStore.whatsappSettings?.enabled !== false}
+                    onChange={e => setNewStore({
+                      ...newStore,
+                      whatsappSettings: { ...(newStore.whatsappSettings || { recipientNumber: "" }), enabled: e.target.checked },
+                    })}
+                  />
+                  <span>Enable WhatsApp Order Alerts (AiSensy)</span>
+                </label>
+                {newStore.whatsappSettings?.enabled !== false && (
+                  <div>
+                    <label style={{ display: "block", fontSize: "0.75rem", fontWeight: 700, color: "#065f46", marginBottom: "4px" }}>
+                      WhatsApp Recipient Number (Optional)
+                    </label>
+                    <input
+                      type="tel"
+                      placeholder={newStore.phone ? `Leave blank to use Store Phone (${newStore.phone})` : "+91 9876543210 (leave blank to use Store Phone)"}
+                      value={newStore.whatsappSettings?.recipientNumber || ""}
+                      onChange={e => setNewStore({
+                        ...newStore,
+                        whatsappSettings: { enabled: true, recipientNumber: e.target.value },
+                      })}
+                      style={{ padding: "9px 12px", borderRadius: "8px", border: "1px solid #a7f3d0", width: "100%", fontSize: "0.85rem", background: "#fff", boxSizing: "border-box" }}
+                    />
+                  </div>
+                )}
+              </div>
             </div>
 
             <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end" }}>
@@ -1052,6 +1130,38 @@ function StoresTab() {
                   />
                   <span>Store Pickup Enabled</span>
                 </label>
+              </div>
+
+              {/* WhatsApp Order Alerts Configuration */}
+              <div style={{ padding: "12px", borderRadius: "10px", border: "1px solid #a7f3d0", background: "#ecfdf5", display: "flex", flexDirection: "column", gap: "8px" }}>
+                <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "0.85rem", fontWeight: 700, cursor: "pointer", color: "#065f46" }}>
+                  <input
+                    type="checkbox"
+                    checked={editingStore.whatsappSettings?.enabled !== false}
+                    onChange={e => setEditingStore({
+                      ...editingStore,
+                      whatsappSettings: { ...(editingStore.whatsappSettings || { recipientNumber: "" }), enabled: e.target.checked },
+                    })}
+                  />
+                  <span>Enable WhatsApp Order Alerts (AiSensy)</span>
+                </label>
+                {editingStore.whatsappSettings?.enabled !== false && (
+                  <div>
+                    <label style={{ display: "block", fontSize: "0.75rem", fontWeight: 700, color: "#065f46", marginBottom: "4px" }}>
+                      WhatsApp Recipient Number (Optional)
+                    </label>
+                    <input
+                      type="tel"
+                      placeholder={editingStore.phone ? `Leave blank to use Store Phone (${editingStore.phone})` : "+91 9876543210 (leave blank to use Store Phone)"}
+                      value={editingStore.whatsappSettings?.recipientNumber || ""}
+                      onChange={e => setEditingStore({
+                        ...editingStore,
+                        whatsappSettings: { enabled: true, recipientNumber: e.target.value },
+                      })}
+                      style={{ padding: "9px 12px", borderRadius: "8px", border: "1px solid #a7f3d0", width: "100%", fontSize: "0.85rem", background: "#fff", boxSizing: "border-box" }}
+                    />
+                  </div>
+                )}
               </div>
             </div>
 

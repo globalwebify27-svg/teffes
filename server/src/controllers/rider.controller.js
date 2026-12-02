@@ -35,6 +35,7 @@ const {
 } = require('../services/firestore/batch.firestore.service');
 
 const notificationService = require('../services/notificationService');
+const whatsappService = require('../services/whatsappService');
 const { emitOrderStatusUpdate } = require('../socket');
 const { getRoadDistanceAndDuration } = require('../services/googleMapsService');
 const { calculateRoadDistanceKm, calculateTransitMinutes, getEtaDetails } = require('../utils/etaCalculator');
@@ -900,6 +901,11 @@ const completeDelivery = async (req, res, next) => {
         },
       }).catch((err) => console.warn('[FCM] Delivered push error:', err.message));
     }
+
+    // Dispatch AiSensy WhatsApp delivery notifications (Customer + Store Admin)
+    whatsappService.notifyOrderDelivered(updatedOrder).catch((wErr) => {
+      console.warn('[WhatsApp] completeDelivery dispatch warning:', wErr.message);
+    });
 
     res.status(200).json({
       success: true,

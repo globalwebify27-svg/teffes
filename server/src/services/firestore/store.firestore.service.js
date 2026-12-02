@@ -152,6 +152,12 @@ const createStore = async (data = {}) => {
         : [85.3096, 23.3441],
     },
     specialSchedules: data.specialSchedules && typeof data.specialSchedules === 'object' ? data.specialSchedules : {},
+    whatsappSettings: {
+      enabled: typeof data.whatsappSettings?.enabled === 'boolean' ? data.whatsappSettings.enabled : true,
+      recipientNumber: typeof data.whatsappSettings?.recipientNumber === 'string'
+        ? data.whatsappSettings.recipientNumber.trim()
+        : '',
+    },
   };
 
   return createDoc(COLLECTION, cleanStoreId, payload, { overwrite: false });
@@ -175,6 +181,18 @@ const updateStore = async (storeId, updates = {}) => {
   delete payload.storeId;
   delete payload.id;
   delete payload._id;
+
+  if (updates.whatsappSettings && typeof updates.whatsappSettings === 'object') {
+    const prevWs = existing.whatsappSettings || {};
+    payload.whatsappSettings = {
+      enabled: typeof updates.whatsappSettings.enabled === 'boolean'
+        ? updates.whatsappSettings.enabled
+        : (typeof prevWs.enabled === 'boolean' ? prevWs.enabled : true),
+      recipientNumber: updates.whatsappSettings.recipientNumber !== undefined
+        ? String(updates.whatsappSettings.recipientNumber || '').trim()
+        : (prevWs.recipientNumber || ''),
+    };
+  }
 
   return updateDoc(COLLECTION, cleanStoreId, payload);
 };

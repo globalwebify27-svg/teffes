@@ -112,6 +112,14 @@ const start = async () => {
         .then((orders) => console.log(`[Cache] Historical ledger pre-warmed (${orders.length} orders ready in RAM)`))
         .catch((e) => console.warn('[Cache] Pre-warm failed:', e.message));
     }, 1000);
+
+    // Start durable WhatsApp notification retry worker
+    try {
+      const { startNotificationWorker } = require('./services/whatsappService');
+      startNotificationWorker();
+    } catch (wErr) {
+      console.warn('[WhatsApp] Worker initialization warning:', wErr.message);
+    }
   });
 };
 

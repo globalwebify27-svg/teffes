@@ -44,6 +44,9 @@ export default function StoreStatusModal({
   const [freeGiftName, setFreeGiftName] = useState<string>("");
   const [deliveryRadiusKm, setDeliveryRadiusKm] = useState<number>(10);
   const [defaultRiderDailyTarget, setDefaultRiderDailyTarget] = useState<number>(16);
+  const [storePhoneFallback, setStorePhoneFallback] = useState<string>("");
+  const [whatsappEnabled, setWhatsappEnabled] = useState<boolean>(true);
+  const [whatsappRecipient, setWhatsappRecipient] = useState<string>("");
 
   useEffect(() => {
     if (!isOpenModal) return;
@@ -61,6 +64,9 @@ export default function StoreStatusModal({
           setEmergencyNotice(s.emergencyNotice || "");
           setPickupEnabled(s.pickupEnabled !== false);
           setDeliveryEnabled(s.deliveryEnabled !== false);
+          setStorePhoneFallback(s.phone || "");
+          setWhatsappEnabled(s.whatsappSettings?.enabled !== false);
+          setWhatsappRecipient(s.whatsappSettings?.recipientNumber || "");
 
           if (typeof s.freeDeliveryThreshold === "number") setFreeDeliveryThreshold(s.freeDeliveryThreshold);
           if (typeof s.standardDeliveryFee === "number") setStandardDeliveryFee(s.standardDeliveryFee);
@@ -91,7 +97,8 @@ export default function StoreStatusModal({
   const handleSave = async () => {
     setSaving(true);
     try {
-      const res = await api.patch<{ success: boolean; store: any }>("/store-admin/store-status", {
+      const q = propStoreId ? `?storeId=${propStoreId}` : "";
+      const res = await api.patch<{ success: boolean; store: any }>(`/store-admin/store-status${q}`, {
         isOpen: storeOpen,
         timings,
         emergencyNotice,
@@ -107,6 +114,10 @@ export default function StoreStatusModal({
         freeGiftName,
         deliveryRadiusKm: Number(deliveryRadiusKm),
         defaultRiderDailyTarget: Number(defaultRiderDailyTarget),
+        whatsappSettings: {
+          enabled: whatsappEnabled,
+          recipientNumber: whatsappRecipient.trim(),
+        },
         riderPayoutSettings: {
           baseDeliveryPay: Number(baseDeliveryPay),
           distanceIncentive: Number(distanceIncentive),
@@ -306,6 +317,86 @@ export default function StoreStatusModal({
                 <span>Both fulfillment channels are automatically locked while store is marked offline.</span>
               </div>
             )}
+
+            {/* ─── WHATSAPP ORDER NOTIFICATIONS (AISENSY) ─── */}
+            <div className="p-3.5 rounded-xl border border-emerald-200/80 bg-emerald-50/40 space-y-2.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-[17px] text-emerald-700">notifications_active</span>
+                    <span className="text-xs font-extrabold text-gray-900 uppercase tracking-wider">
+                      WhatsApp Order Alerts
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-gray-600 mt-0.5 leading-snug">
+                    Receive instant WhatsApp alerts on new orders &amp; completed deliveries for this store.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={whatsappEnabled}
+                  onClick={() => setWhatsappEnabled(!whatsappEnabled)}
+                  style={{
+                    width: "44px",
+                    height: "24px",
+                    borderRadius: "9999px",
+                    backgroundColor: whatsappEnabled ? "#059669" : "#cbd5e1",
+                    transition: "all 200ms ease",
+                    position: "relative",
+                    cursor: "pointer",
+                    border: "none",
+                    padding: 0,
+                    outline: "none",
+                    flexShrink: 0,
+                  }}
+                  title={whatsappEnabled ? "Disable WhatsApp Order Alerts" : "Enable WhatsApp Order Alerts"}
+                >
+                  <span
+                    style={{
+                      width: "18px",
+                      height: "18px",
+                      borderRadius: "9999px",
+                      backgroundColor: "#ffffff",
+                      boxShadow: "0 1px 3px rgba(0,0,0,0.25)",
+                      position: "absolute",
+                      top: "3px",
+                      left: "3px",
+                      transform: whatsappEnabled ? "translateX(20px)" : "translateX(0px)",
+                      transition: "transform 200ms ease",
+                      display: "block",
+                    }}
+                  />
+                </button>
+              </div>
+
+              {whatsappEnabled && (
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                    WhatsApp Recipient Number (Optional Override)
+                  </label>
+                  <input
+                    type="tel"
+                    value={whatsappRecipient}
+                    onChange={(e) => setWhatsappRecipient(e.target.value)}
+                    placeholder={
+                      storePhoneFallback
+                        ? `Leave blank to use Store Phone (${storePhoneFallback})`
+                        : "+91 9876543210"
+                    }
+                    className="w-full px-3 py-2 text-xs font-semibold border border-emerald-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600"
+                  />
+                  <p className="text-[10.5px] text-gray-500 mt-1">
+                    {whatsappRecipient.trim()
+                      ? `Store alerts will be sent to: ${whatsappRecipient.trim()}`
+                      : storePhoneFallback
+                        ? `Fallback active: alerts will go to Store Phone (${storePhoneFallback}).`
+                        : "Enter a 10-digit or +91 WhatsApp number to receive store alerts."}
+                  </p>
+                </div>
+              )}
+            </div>
 
             {/* ─── 1. CUSTOMER DELIVERY FEES & RADIUS ─── */}
             <div className="pt-3 border-t border-gray-100">
