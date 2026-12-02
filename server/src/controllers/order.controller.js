@@ -585,11 +585,15 @@ const createOrder = async (req, res, next) => {
     } catch (_) {}
 
     // Dispatch durable AiSensy WhatsApp confirmations (Customer + Store Admin)
-    // Skip if order is still Draft/PendingPayment or Payment Failed
+    // Online orders require verified 'Paid' status; COD/Wallet/Pickup are allowed unless Failed/Draft
+    const isPaymentConfirmedForOrder = isOnline
+      ? orderPayload.paymentStatus === 'Paid'
+      : orderPayload.paymentStatus !== 'Failed';
+
     if (
       orderPayload.status !== 'Draft' &&
       orderPayload.status !== 'PendingPayment' &&
-      orderPayload.paymentStatus !== 'Failed'
+      isPaymentConfirmedForOrder
     ) {
       whatsappService.notifyOrderCreated(orderPayload).catch((wErr) => {
         console.warn('[WhatsApp] createOrder dispatch warning:', wErr.message);

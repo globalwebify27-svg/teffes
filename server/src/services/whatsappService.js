@@ -627,6 +627,7 @@ const notifyOrderDelivered = (order, options = {}) => {
 
 /**
  * Sweep pending / due retry / stale processing outbox jobs from Firestore.
+ * Queries each status separately so queued future retries never starve new PENDING notifications.
  */
 const sweepPendingNotifications = async (options = {}) => {
   if (workerCycleRunning) return 0;
@@ -635,24 +636,31 @@ const sweepPendingNotifications = async (options = {}) => {
 
   try {
     const nowMs = Date.now();
-    const candidates = await queryDocs(OUTBOX_COLLECTION, (ref) =>
-      ref.where('status', 'in', ['PENDING', 'RETRY_SCHEDULED', 'PROCESSING']).limit(25)
+    const [pendingJobs, retryJobs, processingJobs] = await Promise.all([
+      queryDocs(OUTBOX_COLLECTION, (ref) => ref.where('status', '==', 'PENDING').limit(25)),
+      queryDocs(OUTBOX_COLLECTION, (ref) => ref.where('status', '==', 'RETRY_SCHEDULED').limit(50)),
+      queryDocs(OUTBOX_COLLECTION, (ref) => ref.where('status', '==', 'PROCESSING').limit(25)),
+    ]);
+
+    const dueRetryJobs = (retryJobs || [])
+      .filter((job) => !job.nextRetryAt || new Date(job.nextRetryAt).getTime() <= nowMs)
+      .slice(0, 25);
+
+    const staleProcessingJobs = (processingJobs || []).filter(
+      (job) =>
+        job.processingStartedAt &&
+        (nowMs - new Date(job.processingStartedAt).getTime()) > STALE_PROCESSING_MS
     );
 
-    for (const job of candidates || []) {
-      const isPending = job.status === 'PENDING';
-      const isDueRetry =
-        job.status === 'RETRY_SCHEDULED' &&
-        (!job.nextRetryAt || new Date(job.nextRetryAt).getTime() <= nowMs);
-      const isStaleProcessing =
-        job.status === 'PROCESSING' &&
-        job.processingStartedAt &&
-        (nowMs - new Date(job.processingStartedAt).getTime()) > STALE_PROCESSING_MS;
+    const orderedCandidates = [
+      ...(pendingJobs || []),
+      ...dueRetryJobs,
+      ...staleProcessingJobs,
+    ];
 
-      if (isPending || isDueRetry || isStaleProcessing) {
-        const res = await processNotificationJob(job.id, options);
-        if (res.processed) processedCount += 1;
-      }
+    for (const job of orderedCandidates) {
+      const res = await processNotificationJob(job.id, options);
+      if (res.processed) processedCount += 1;
     }
   } catch (err) {
     console.warn('[WhatsApp Worker] Sweep warning:', err.message);

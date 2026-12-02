@@ -83,9 +83,18 @@ const resolveStoreId = (rawStoreId) => {
   return (clean === 'S002' || clean === 'S004') ? 'S004' : clean;
 };
 
+const isCrossStoreOverrideAllowed = (req) => {
+  const role = String(req.user?.role || '').toLowerCase();
+  return role === 'superadmin' || role === 'admin' || req.user?.storeId === 'all';
+};
+
 const getEffectiveStoreId = (req) => {
-  const chosen = req.query?.storeId || req.body?.storeId || req.user?.storeId || 'S001';
-  return resolveStoreId(chosen);
+  if (isCrossStoreOverrideAllowed(req)) {
+    const chosen = req.query?.storeId || req.body?.storeId || req.user?.storeId || 'S001';
+    return resolveStoreId(chosen);
+  }
+  // Store Admin is strictly bound to their authenticated JWT storeId
+  return resolveStoreId(req.user?.storeId || 'S001');
 };
 
 /**
@@ -502,6 +511,17 @@ const updateOrderStatus = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Order not found' });
     }
 
+    // Store isolation guard: Store Admin can only update orders belonging to their assigned store
+    if (!isCrossStoreOverrideAllowed(req) && order.storeId) {
+      const adminStoreId = getEffectiveStoreId(req);
+      if (resolveStoreId(order.storeId) !== adminStoreId) {
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: Store Admin can only update orders belonging to their own store.',
+        });
+      }
+    }
+
     // Safeguard: Delivery orders cannot be marked Out for Delivery without an assigned rider
     if (status === 'Out for Delivery' && order.fulfillmentType !== 'pickup' && !order.pickupMode) {
       const hasRider = Boolean(order.rider?.riderId || (order.rider?.name && order.rider.name.trim().length > 0));
@@ -688,6 +708,17 @@ const delayPrepTime = async (req, res, next) => {
     const order = await getOrderByIdFS(id);
     if (!order) {
       return res.status(404).json({ success: false, message: 'Order not found' });
+    }
+
+    // Store isolation guard: Store Admin can only update orders belonging to their assigned store
+    if (!isCrossStoreOverrideAllowed(req) && order.storeId) {
+      const adminStoreId = getEffectiveStoreId(req);
+      if (resolveStoreId(order.storeId) !== adminStoreId) {
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: Store Admin can only update orders belonging to their own store.',
+        });
+      }
     }
 
     // Status guard: Cannot delay if already delivered or cancelled
@@ -2117,6 +2148,17 @@ const assignRiderToOrder = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Order not found' });
     }
 
+    // Store isolation guard: Store Admin can only update orders belonging to their assigned store
+    if (!isCrossStoreOverrideAllowed(req) && order.storeId) {
+      const adminStoreId = getEffectiveStoreId(req);
+      if (resolveStoreId(order.storeId) !== adminStoreId) {
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: Store Admin can only update orders belonging to their own store.',
+        });
+      }
+    }
+
     const storeId = getEffectiveStoreId(req);
     const result = await createDeliveryBatchTransactional({
       orderIds: [id],
@@ -2205,6 +2247,19 @@ const updateStoreStatus = async (req, res, next) => {
   try {
     let storeId = getEffectiveStoreId(req);
     if (!storeId || storeId === 'all') storeId = 'S001';
+
+    // Reject explicit cross-store tampering attempts by store-scoped admins
+    const requestedStoreId = req.query?.storeId || req.body?.storeId;
+    if (
+      !isCrossStoreOverrideAllowed(req) &&
+      requestedStoreId &&
+      resolveStoreId(requestedStoreId) !== storeId
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: Store Admin can only modify settings for their own assigned store.',
+      });
+    }
 
     const store = await updateStoreFS(storeId, req.body);
     res.status(200).json({ success: true, store });
@@ -2714,4 +2769,5 @@ module.exports = {
   modifyOrderItems,
   getStorePayments,
   exportStorePayments,
+  getEffectiveStoreId,
 };
