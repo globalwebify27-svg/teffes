@@ -24,15 +24,32 @@ interface CrossSellItemData {
 
 interface Address {
   _id: string;
+  id?: string;
   tag: string;
   line1: string;
   line2?: string;
   city: string;
   pincode: string;
   isDefault?: boolean;
-  lat?: number;
-  lng?: number;
+  lat?: number | null;
+  lng?: number | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  locationPrecision?: string;
+  isApproximate?: boolean;
 }
+
+interface LocationVerificationState {
+  status: "verified" | "approximate" | "unverified";
+  precision?: string;
+  isApproximate?: boolean;
+  requiresConfirmation?: boolean;
+  source?: string;
+  message?: string | null;
+}
+
+const hasValidCoord = (v: unknown): v is number =>
+  typeof v === "number" && Number.isFinite(v) && v !== 0;
 
 // PayU: Submit a hidden form to PayU payment gateway
 const submitPayUForm = (payuParams: Record<string, string>, payuUrl: string) => {
@@ -81,6 +98,10 @@ interface StoreOption {
   deliveryRadiusKm?: number;
   isWithinRadius?: boolean;
   isDeliverable?: boolean;
+  requiresLocationConfirmation?: boolean;
+  locationPrecision?: string;
+  isApproximateLocation?: boolean;
+  locationStatus?: string;
   todaySpecialSchedule?: {
     date: string;
     mode: "half_day" | "late_opening" | "custom_hours" | "closed";
@@ -246,6 +267,8 @@ export default function CartDrawer() {
 
   // Addresses state
   const [addresses, setAddresses] = useState<Address[]>([]);
+  const [addressesLoaded, setAddressesLoaded] = useState<boolean>(false);
+  const [locationVerification, setLocationVerification] = useState<LocationVerificationState | null>(null);
   const [selectedAddressId, setSelectedAddressId] = useState<string>("");
 
   // Fetch available stores verifying active status, delivery/pickup flag, and cart items inventory
@@ -265,7 +288,11 @@ export default function CartDrawer() {
         };
       } else {
         const addrId = selectedAddrId !== undefined ? selectedAddrId : (currentLocation?.addressId || selectedAddressId);
-        activeAddr = addrId ? addrList.find((a) => a._id === addrId) : null;
+        activeAddr = addrId ? addrList.find((a) => (a._id || a.id) === addrId) : null;
+        // On cold-start before saved addresses load, wait for fetchAddresses instead of submitting stale currentLocation GPS
+        if (addrId && !activeAddr && !addrs && !addressesLoaded) {
+          return;
+        }
       }
 
       const fullAddressStr = [
@@ -275,21 +302,24 @@ export default function CartDrawer() {
         activeAddr?.pincode,
       ].filter(Boolean).join(" ");
 
-      // Fallback to currentLocation.fullAddress if addrList has not loaded yet on refresh
+      // Fallback to currentLocation.fullAddress ONLY when Live GPS or address record already missing from list
       let effectiveAddress = fullAddressStr;
-      if (!effectiveAddress && currentLocation?.isSet && currentLocation?.fullAddress) {
+      if (!effectiveAddress && isLiveGps && currentLocation?.fullAddress) {
         effectiveAddress = currentLocation.fullAddress;
       }
 
       const rawPincode = activeAddr?.pincode || (effectiveAddress ? (effectiveAddress.match(/\b\d{6}\b/) || [])[0] : undefined);
       const activePincode = rawPincode ? String(rawPincode).replace(/\D/g, "") : undefined;
 
-      const validLat = (typeof activeAddr?.lat === "number" && !isNaN(activeAddr.lat))
-        ? activeAddr.lat
-        : (typeof currentLocation?.lat === "number" && !isNaN(currentLocation.lat) ? currentLocation.lat : undefined);
-      const validLng = (typeof activeAddr?.lng === "number" && !isNaN(activeAddr.lng))
-        ? activeAddr.lng
-        : (typeof currentLocation?.lng === "number" && !isNaN(currentLocation.lng) ? currentLocation.lng : undefined);
+      // Saved addresses use ONLY their own persisted coordinates (never stale GPS fallback)
+      const addrCoordLat = activeAddr?.lat ?? activeAddr?.latitude;
+      const addrCoordLng = activeAddr?.lng ?? activeAddr?.longitude;
+      const validLat = isLiveGps
+        ? (hasValidCoord(currentLocation?.lat) ? currentLocation.lat : undefined)
+        : (hasValidCoord(addrCoordLat) ? addrCoordLat : undefined);
+      const validLng = isLiveGps
+        ? (hasValidCoord(currentLocation?.lng) ? currentLocation.lng : undefined)
+        : (hasValidCoord(addrCoordLng) ? addrCoordLng : undefined);
 
       const payload = {
         type: fulfillmentType,
@@ -306,6 +336,9 @@ export default function CartDrawer() {
         customerLng: validLng,
         lat: validLat,
         lng: validLng,
+        locationPrecision: activeAddr?.locationPrecision,
+        isApproximate: activeAddr?.isApproximate,
+        city: activeAddr?.city || undefined,
         pincode: activePincode,
         address: effectiveAddress,
         shippingAddress: effectiveAddress,
@@ -313,10 +346,15 @@ export default function CartDrawer() {
 
       const res = await api.post<{
         success: boolean;
+        locationVerification?: LocationVerificationState;
         stores: StoreOption[];
         eligibleStores: StoreOption[];
         suggestedStore: StoreOption;
       }>("/stores/available", payload);
+
+      if (res.data.locationVerification) {
+        setLocationVerification(res.data.locationVerification);
+      }
 
       if (res.data.success && Array.isArray(res.data.stores)) {
         setStores(res.data.stores);
@@ -546,8 +584,8 @@ export default function CartDrawer() {
       lat: currentLocation.lat,
       lng: currentLocation.lng,
     }
-    : (currentLocation?.addressId ? addresses.find((a) => a._id === currentLocation.addressId) : null) ||
-    (selectedAddressId ? addresses.find((a) => a._id === selectedAddressId) : null) ||
+    : (currentLocation?.addressId ? addresses.find((a) => (a._id || a.id) === currentLocation.addressId) : null) ||
+    (selectedAddressId ? addresses.find((a) => (a._id || a.id) === selectedAddressId) : null) ||
     (currentLocation?.addressId && currentLocation?.fullAddress
       ? {
         _id: currentLocation.addressId,
@@ -555,8 +593,9 @@ export default function CartDrawer() {
         line1: currentLocation.fullAddress,
         city: "Ranchi",
         pincode: (currentLocation.fullAddress?.match(/\b\d{6}\b/) || [])[0] || "",
-        lat: currentLocation.lat,
-        lng: currentLocation.lng,
+        // Cold-start safety: never copy stale currentLocation GPS coords into an unloaded saved address
+        lat: undefined,
+        lng: undefined,
       }
       : null);
 
@@ -577,14 +616,32 @@ export default function CartDrawer() {
   const storeRainSurgeEnabled = isStoreOperational && selectedStore?.rainSurgeEnabled === true;
   const storeRainSurgeFee = storeRainSurgeEnabled ? (selectedStore?.rainSurgeFee ?? 15) : 0;
   const storeDeliveryRadiusKm = selectedStore?.deliveryRadiusKm ?? 10;
+  const savedAddrLat = (activeAddress as any)?.lat ?? (activeAddress as any)?.latitude;
+  const savedAddrLng = (activeAddress as any)?.lng ?? (activeAddress as any)?.longitude;
+  const hasSavedAddressCoords = hasValidCoord(savedAddrLat) && hasValidCoord(savedAddrLng);
+  const savedAddrIsApprox = Boolean(
+    (activeAddress as any)?.isApproximate === true ||
+    (activeAddress as any)?.locationPrecision === "approximate" ||
+    (activeAddress as any)?.locationPrecision === "pincode_cache"
+  );
+  const needsLocationConfirmation = Boolean(
+    fulfillmentType === "delivery" &&
+    Boolean(activeAddress) &&
+    isLocationSet &&
+    (
+      locationVerification?.requiresConfirmation ||
+      selectedStore?.requiresLocationConfirmation ||
+      (!isLiveGps && (!hasSavedAddressCoords || savedAddrIsApprox))
+    )
+  );
   const isOutOfDeliveryRadius = Boolean(
     fulfillmentType === "delivery" &&
     Boolean(activeAddress) &&
     isLocationSet &&
     selectedStore &&
     (
-      (selectedStore as any).isWithinRadius === false ||
-      (typeof selectedStore.distanceKm === "number" && selectedStore.distanceKm > storeDeliveryRadiusKm)
+      (typeof selectedStore.distanceKm === "number" && selectedStore.distanceKm > storeDeliveryRadiusKm) ||
+      ((selectedStore as any).isWithinRadius === false && !needsLocationConfirmation)
     )
   );
 
@@ -707,7 +764,7 @@ export default function CartDrawer() {
     hasOutOfStockItems ||
     !isStoreOperational ||
     isUnderMinOrder ||
-    (isLoggedIn && isLocationSet && isOutOfDeliveryRadius)
+    (isLoggedIn && isLocationSet && (isOutOfDeliveryRadius || needsLocationConfirmation))
   );
 
   // Tip handler
@@ -735,6 +792,7 @@ export default function CartDrawer() {
   const fetchAddresses = async () => {
     if (!isAuthenticated()) {
       setAddresses([]);
+      setAddressesLoaded(true);
       return;
     }
     try {
@@ -742,6 +800,7 @@ export default function CartDrawer() {
       if (res.data.success && Array.isArray(res.data.addresses)) {
         const fetchedAddrs = res.data.addresses;
         setAddresses(fetchedAddrs);
+        setAddressesLoaded(true);
 
         if (fetchedAddrs.length === 0) {
           setSelectedAddressId("");
@@ -755,6 +814,7 @@ export default function CartDrawer() {
       }
     } catch (err) {
       console.warn("Could not fetch addresses:", err);
+      setAddressesLoaded(true);
     }
   };
 
@@ -801,6 +861,10 @@ export default function CartDrawer() {
             line2: newest.line2,
             city: newest.city,
             pincode: newest.pincode,
+            lat: (newest as any).lat ?? (newest as any).latitude ?? undefined,
+            lng: (newest as any).lng ?? (newest as any).longitude ?? undefined,
+            locationPrecision: (newest as any).locationPrecision,
+            isApproximate: (newest as any).isApproximate,
             isDefault: newest.isDefault,
           });
         }
@@ -816,6 +880,95 @@ export default function CartDrawer() {
     } finally {
       setIsSavingAddress(false);
     }
+  };
+
+  // Shared helper: build effective delivery/pickup address & authoritative coordinates
+  const getEffectiveAddressDetails = () => {
+    if (fulfillmentType === "pickup") {
+      const storeAddr = selectedStore?.address
+        ? `Store Pickup: ${selectedStore.name}, ${selectedStore.address}`
+        : "Store Pickup: Store Takeaway Counter, Ranchi";
+      return {
+        addressString: storeAddr,
+        lat: undefined as number | undefined,
+        lng: undefined as number | undefined,
+        pincode: undefined as string | undefined,
+        addressId: undefined as string | undefined,
+      };
+    }
+
+    let addrText = "";
+    if (activeAddress?.line1) {
+      addrText = activeAddress.line1.includes(activeAddress.city || "Ranchi")
+        ? activeAddress.line1
+        : [activeAddress.line1, activeAddress.line2, activeAddress.city].filter(Boolean).join(", ");
+      if (activeAddress.pincode && !addrText.includes(activeAddress.pincode)) {
+        addrText += ` - ${activeAddress.pincode}`;
+      }
+    }
+    if (!addrText && isLiveGps && currentLocation?.fullAddress) {
+      addrText = currentLocation.fullAddress;
+    }
+
+    // Saved addresses MUST use only their own persisted coordinates (never stale GPS fallback)
+    const rawSavedLat = (activeAddress as any)?.lat ?? (activeAddress as any)?.latitude;
+    const rawSavedLng = (activeAddress as any)?.lng ?? (activeAddress as any)?.longitude;
+    const effectiveLat = isLiveGps
+      ? (hasValidCoord(currentLocation?.lat) ? currentLocation.lat : undefined)
+      : (hasValidCoord(rawSavedLat) ? rawSavedLat : undefined);
+    const effectiveLng = isLiveGps
+      ? (hasValidCoord(currentLocation?.lng) ? currentLocation.lng : undefined)
+      : (hasValidCoord(rawSavedLng) ? rawSavedLng : undefined);
+
+    const rawPin = activeAddress?.pincode || (addrText ? (addrText.match(/\b\d{6}\b/) || [])[0] : undefined);
+    const effectivePincode = rawPin ? String(rawPin).replace(/\D/g, "") : undefined;
+    const resolvedAddrId = !isLiveGps ? (selectedAddressId || (activeAddress as any)?._id || (activeAddress as any)?.id || undefined) : undefined;
+
+    return {
+      addressString: addrText.trim(),
+      lat: effectiveLat,
+      lng: effectiveLng,
+      pincode: effectivePincode,
+      addressId: resolvedAddrId && resolvedAddrId !== "loc-selected" ? resolvedAddrId : undefined,
+    };
+  };
+
+  // Shared fail-closed pre-checkout verification helper
+  const validateDeliveryEligibilityBeforeOrder = (): boolean => {
+    if (isOutOfDeliveryRadius) {
+      toast.warning(
+        `We accept delivery orders within ${storeDeliveryRadiusKm} km of our shop. Your location is ${selectedStore?.distanceKm ? `${selectedStore.distanceKm.toFixed(1)} km` : "beyond range"} away. You can switch to Store Pickup!`,
+        "Outside Delivery Range"
+      );
+      return false;
+    }
+
+    if (fulfillmentType === "delivery") {
+      if (!activeAddress || (!isLiveGps && !selectedAddressId && !activeAddress._id)) {
+        toast.warning("Please select or confirm a delivery address before placing your order.", "Address Required");
+        openLocationModal();
+        return false;
+      }
+
+      const details = getEffectiveAddressDetails();
+      const hasResolvedCoords = hasValidCoord(details.lat) && hasValidCoord(details.lng);
+      if (!hasResolvedCoords || needsLocationConfirmation) {
+        toast.warning(
+          locationVerification?.message ||
+            "Please confirm your exact street delivery address or detect your GPS location before placing your order.",
+          "Confirm Delivery Location"
+        );
+        if (!isLiveGps) {
+          setShowAddAddressForm(false);
+          setView("address");
+        } else {
+          openLocationModal();
+        }
+        return false;
+      }
+    }
+
+    return true;
   };
 
   // Proceed from cart to payment view inside drawer
@@ -844,11 +997,6 @@ export default function CartDrawer() {
 
     if (isUnderMinOrder) {
       toast.warning(`Minimum cart order value is ₹${MIN_ORDER_AMOUNT}. Please add ₹${amountForMinOrder} more to proceed.`, "Minimum Order Amount");
-      return;
-    }
-
-    if (isOutOfDeliveryRadius) {
-      toast.warning(`We accept delivery orders within ${storeDeliveryRadiusKm} km of our shop. Your location is ${selectedStore?.distanceKm ? `${selectedStore.distanceKm.toFixed(1)} km` : "beyond range"} away. You can switch to Store Pickup!`, "Outside Delivery Range");
       return;
     }
 
@@ -886,7 +1034,11 @@ export default function CartDrawer() {
         return;
       }
 
-      if (!selectedAddressId && activeAddress?._id) {
+      if (!validateDeliveryEligibilityBeforeOrder()) {
+        return;
+      }
+
+      if (!selectedAddressId && activeAddress?._id && activeAddress._id !== "loc-selected") {
         setSelectedAddressId(activeAddress._id);
       }
     } else {
@@ -928,10 +1080,7 @@ export default function CartDrawer() {
       toast.warning(`Minimum cart order value is ₹${MIN_ORDER_AMOUNT}. Please add ₹${amountForMinOrder} more to proceed.`, "Minimum Order Amount");
       return;
     }
-    if (isOutOfDeliveryRadius) {
-      toast.warning(`We accept delivery orders within ${storeDeliveryRadiusKm} km of our shop. Your location is ${selectedStore?.distanceKm ? `${selectedStore.distanceKm.toFixed(1)} km` : "beyond range"} away. You can switch to Store Pickup!`, "Outside Delivery Range");
-      return;
-    }
+    if (!validateDeliveryEligibilityBeforeOrder()) return;
 
     if (fulfillmentType === "delivery" && isOrderingForSomeoneElse) {
       const cleanReceiver = receiverPhone.replace(/\D/g, "");
@@ -955,56 +1104,6 @@ export default function CartDrawer() {
       toast.error(`"${outOfStockItem.product.name}" is out of stock. Please remove it from your cart.`, "Out of Stock");
       return;
     }
-    if (fulfillmentType === "delivery" && !selectedAddressId && (!activeAddress || !activeAddress._id)) {
-      toast.warning("Please select a delivery address to proceed.", "Address Required");
-      openLocationModal();
-      return;
-    }
-
-    const getEffectiveAddressDetails = () => {
-      if (fulfillmentType === "pickup") {
-        const storeAddr = selectedStore?.address
-          ? `Store Pickup: ${selectedStore.name}, ${selectedStore.address}`
-          : "Store Pickup: Store Takeaway Counter, Ranchi";
-        return {
-          addressString: storeAddr,
-          lat: undefined as number | undefined,
-          lng: undefined as number | undefined,
-          pincode: undefined as string | undefined,
-        };
-      }
-
-      let addrText = "";
-      if (activeAddress) {
-        if (activeAddress.line1) {
-          addrText = activeAddress.line1.includes(activeAddress.city || "Ranchi")
-            ? activeAddress.line1
-            : [activeAddress.line1, activeAddress.line2, activeAddress.city].filter(Boolean).join(", ");
-          if (activeAddress.pincode && !addrText.includes(activeAddress.pincode)) {
-            addrText += ` - ${activeAddress.pincode}`;
-          }
-        }
-      }
-      if (!addrText && currentLocation?.fullAddress) {
-        addrText = currentLocation.fullAddress;
-      }
-
-      const effectiveLat = typeof activeAddress?.lat === "number" && !isNaN(activeAddress.lat)
-        ? activeAddress.lat
-        : (typeof currentLocation?.lat === "number" && !isNaN(currentLocation.lat) ? currentLocation.lat : undefined);
-      const effectiveLng = typeof activeAddress?.lng === "number" && !isNaN(activeAddress.lng)
-        ? activeAddress.lng
-        : (typeof currentLocation?.lng === "number" && !isNaN(currentLocation.lng) ? currentLocation.lng : undefined);
-      const rawPin = activeAddress?.pincode || (addrText ? (addrText.match(/\b\d{6}\b/) || [])[0] : undefined);
-      const effectivePincode = rawPin ? String(rawPin).replace(/\D/g, "") : undefined;
-
-      return {
-        addressString: addrText.trim(),
-        lat: effectiveLat,
-        lng: effectiveLng,
-        pincode: effectivePincode,
-      };
-    };
 
     setIsPlacingOrder(true);
     try {
@@ -1019,7 +1118,7 @@ export default function CartDrawer() {
           image: i.product.image,
         })),
         amount: finalPayable,
-        addressId: fulfillmentType === "delivery" ? (selectedAddressId || activeAddress?._id) : undefined,
+        addressId: addrDetails.addressId,
         shippingAddress: addrDetails.addressString,
         address: addrDetails.addressString,
         customerLat: addrDetails.lat,
@@ -1062,6 +1161,14 @@ export default function CartDrawer() {
     } catch (err: any) {
       console.error("Failed to place order:", err);
       toast.error(err.response?.data?.message || "Failed to place order. Please try again.", "Order Failed");
+      if (err.response?.data?.requiresLocationConfirmation) {
+        if (!isLiveGps) {
+          setShowAddAddressForm(false);
+          setView("address");
+        } else {
+          openLocationModal();
+        }
+      }
     } finally {
       setIsPlacingOrder(false);
     }
@@ -1074,10 +1181,7 @@ export default function CartDrawer() {
       toast.warning(`Minimum cart order value is ₹${MIN_ORDER_AMOUNT}. Please add ₹${amountForMinOrder} more to proceed.`, "Minimum Order Amount");
       return;
     }
-    if (isOutOfDeliveryRadius) {
-      toast.warning(`We accept delivery orders within ${storeDeliveryRadiusKm} km of our shop. Your location is ${selectedStore?.distanceKm ? `${selectedStore.distanceKm.toFixed(1)} km` : "beyond range"} away. You can switch to Store Pickup!`, "Outside Delivery Range");
-      return;
-    }
+    if (!validateDeliveryEligibilityBeforeOrder()) return;
 
     if (fulfillmentType === "delivery" && isOrderingForSomeoneElse) {
       const cleanReceiver = receiverPhone.replace(/\D/g, "");
@@ -1101,56 +1205,6 @@ export default function CartDrawer() {
       toast.error(`"${outOfStockItem.product.name}" is out of stock. Please remove it from your cart.`, "Out of Stock");
       return;
     }
-    if (fulfillmentType === "delivery" && !selectedAddressId && (!activeAddress || !activeAddress._id)) {
-      toast.warning("Please select a delivery address to proceed.", "Address Required");
-      openLocationModal();
-      return;
-    }
-
-    const getEffectiveAddressDetails = () => {
-      if (fulfillmentType === "pickup") {
-        const storeAddr = selectedStore?.address
-          ? `Store Pickup: ${selectedStore.name}, ${selectedStore.address}`
-          : "Store Pickup: Store Takeaway Counter, Ranchi";
-        return {
-          addressString: storeAddr,
-          lat: undefined as number | undefined,
-          lng: undefined as number | undefined,
-          pincode: undefined as string | undefined,
-        };
-      }
-
-      let addrText = "";
-      if (activeAddress) {
-        if (activeAddress.line1) {
-          addrText = activeAddress.line1.includes(activeAddress.city || "Ranchi")
-            ? activeAddress.line1
-            : [activeAddress.line1, activeAddress.line2, activeAddress.city].filter(Boolean).join(", ");
-          if (activeAddress.pincode && !addrText.includes(activeAddress.pincode)) {
-            addrText += ` - ${activeAddress.pincode}`;
-          }
-        }
-      }
-      if (!addrText && currentLocation?.fullAddress) {
-        addrText = currentLocation.fullAddress;
-      }
-
-      const effectiveLat = typeof activeAddress?.lat === "number" && !isNaN(activeAddress.lat)
-        ? activeAddress.lat
-        : (typeof currentLocation?.lat === "number" && !isNaN(currentLocation.lat) ? currentLocation.lat : undefined);
-      const effectiveLng = typeof activeAddress?.lng === "number" && !isNaN(activeAddress.lng)
-        ? activeAddress.lng
-        : (typeof currentLocation?.lng === "number" && !isNaN(currentLocation.lng) ? currentLocation.lng : undefined);
-      const rawPin = activeAddress?.pincode || (addrText ? (addrText.match(/\b\d{6}\b/) || [])[0] : undefined);
-      const effectivePincode = rawPin ? String(rawPin).replace(/\D/g, "") : undefined;
-
-      return {
-        addressString: addrText.trim(),
-        lat: effectiveLat,
-        lng: effectiveLng,
-        pincode: effectivePincode,
-      };
-    };
 
     setIsPlacingOrder(true);
     try {
@@ -1165,7 +1219,7 @@ export default function CartDrawer() {
           image: i.product.image,
         })),
         amount: finalPayable,
-        addressId: fulfillmentType === "delivery" ? (selectedAddressId || activeAddress?._id) : undefined,
+        addressId: addrDetails.addressId,
         shippingAddress: addrDetails.addressString,
         address: addrDetails.addressString,
         customerLat: addrDetails.lat,
@@ -2473,6 +2527,33 @@ export default function CartDrawer() {
 
                 {/* ─── STICKY BOTTOM CHECKOUT FOOTER (Always visible at bottom of drawer) ─── */}
                 <div className="bg-white/95 backdrop-blur-md px-5 py-3 border-t border-gray-200/90 shadow-[0_-4px_16px_rgba(0,0,0,0.06)] shrink-0 space-y-2">
+                  {/* Location Confirmation Required Warning Banner */}
+                  {needsLocationConfirmation && !isOutOfDeliveryRadius && (
+                    <div className="bg-amber-50 border border-amber-300 rounded-xl p-2.5 flex items-start gap-2 text-left">
+                      <span className="material-symbols-outlined text-amber-700 text-[18px] shrink-0 mt-0.5">edit_location_alt</span>
+                      <div className="text-[11px] text-amber-900 leading-snug flex-1">
+                        <span className="font-bold">Confirm Delivery Location</span>
+                        <p className="mt-0.5 text-amber-800 text-[10.5px]">
+                          {locationVerification?.message || "Please confirm a complete street address with landmark or detect GPS to verify delivery range."}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!isLiveGps) {
+                              setShowAddAddressForm(false);
+                              setView("address");
+                            } else {
+                              openLocationModal();
+                            }
+                          }}
+                          className="mt-1 text-[10.5px] font-bold text-[#91000a] underline bg-transparent border-none p-0 cursor-pointer"
+                        >
+                          Update / Confirm Location
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Delivery Radius Restriction Warning Banner */}
                   {isOutOfDeliveryRadius && (
                     <div className="bg-amber-50 border border-amber-300 rounded-xl p-2.5 flex items-start gap-2 text-left">
@@ -2939,6 +3020,28 @@ export default function CartDrawer() {
 
               {/* Action Button */}
               <div className="pt-2">
+                {needsLocationConfirmation && !isOutOfDeliveryRadius && (
+                  <div className="mb-2.5 flex items-start gap-2 text-xs font-semibold text-amber-900 bg-amber-50 p-3 rounded-xl border border-amber-300">
+                    <span className="material-symbols-outlined text-[18px] text-amber-700 shrink-0">edit_location_alt</span>
+                    <div className="flex-1">
+                      <p>{locationVerification?.message || "Please confirm your exact street delivery address or detect your GPS location before placing your order."}</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!isLiveGps) {
+                            setShowAddAddressForm(false);
+                            setView("address");
+                          } else {
+                            openLocationModal();
+                          }
+                        }}
+                        className="mt-1 text-xs font-bold text-[#91000a] underline bg-transparent border-none p-0 cursor-pointer"
+                      >
+                        Confirm / Update Address
+                      </button>
+                    </div>
+                  </div>
+                )}
                 {isOutOfDeliveryRadius && (
                   <div className="mb-2.5 flex items-start gap-2 text-xs font-semibold text-amber-900 bg-amber-50 p-3 rounded-xl border border-amber-300">
                     <span className="material-symbols-outlined text-[18px] text-amber-700 shrink-0">location_off</span>
@@ -2954,7 +3057,7 @@ export default function CartDrawer() {
                 {selectedPayment === "cod" ? (
                   <button
                     type="button"
-                    disabled={isPlacingOrder || isUnderMinOrder || isOutOfDeliveryRadius || !isStoreOperational || (!isPickup && !activeAddress)}
+                    disabled={isPlacingOrder || isUnderMinOrder || isOutOfDeliveryRadius || needsLocationConfirmation || !isStoreOperational || (!isPickup && !activeAddress)}
                     onClick={handleConfirmOrder}
                     className="w-full py-4 rounded-xl bg-primary hover:bg-primary-dark text-white font-bold text-[15px] shadow-md transition-all cursor-pointer border-none flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
@@ -2967,7 +3070,7 @@ export default function CartDrawer() {
                 ) : selectedPayment === "wallet" ? (
                   <button
                     type="button"
-                    disabled={isPlacingOrder || isUnderMinOrder || isOutOfDeliveryRadius || !isStoreOperational || (!isPickup && !activeAddress)}
+                    disabled={isPlacingOrder || isUnderMinOrder || isOutOfDeliveryRadius || needsLocationConfirmation || !isStoreOperational || (!isPickup && !activeAddress)}
                     onClick={async () => {
                       // Let's use the handleConfirmOrder but set the paymentMethod to Wallet on backend
                       await handleConfirmOrder();
@@ -2986,7 +3089,7 @@ export default function CartDrawer() {
                 ) : (
                   <button
                     type="button"
-                    disabled={isPlacingOrder || isUnderMinOrder || isOutOfDeliveryRadius || (!isPickup && !activeAddress)}
+                    disabled={isPlacingOrder || isUnderMinOrder || isOutOfDeliveryRadius || needsLocationConfirmation || !isStoreOperational || (!isPickup && !activeAddress)}
                     onClick={handleRazorpayPayment}
                     className="w-full py-4 rounded-xl bg-primary hover:bg-primary-dark text-white font-bold text-[15px] shadow-md transition-all cursor-pointer border-none flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                   >

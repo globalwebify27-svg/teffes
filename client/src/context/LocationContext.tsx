@@ -13,6 +13,12 @@ export interface UserAddress {
   line2?: string;
   city: string;
   pincode: string;
+  lat?: number | null;
+  lng?: number | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  locationPrecision?: string;
+  isApproximate?: boolean;
   isDefault?: boolean;
 }
 
@@ -22,6 +28,8 @@ export interface CurrentLocation {
   fullAddress: string;
   lat?: number;
   lng?: number;
+  locationPrecision?: string;
+  isApproximate?: boolean;
   addressId?: string;
   isSet?: boolean;
 }
@@ -161,8 +169,10 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
                 shortAddress: `${fallbackAddr.line1.slice(0, 24)}, ${fallbackAddr.city}`,
                 fullAddress: `${fallbackAddr.line1}, ${fallbackAddr.line2 ? fallbackAddr.line2 + ", " : ""}${fallbackAddr.city} ${fallbackAddr.pincode}`,
                 addressId: fallbackAddr._id || fallbackAddr.id,
-                lat: (fallbackAddr as any).lat,
-                lng: (fallbackAddr as any).lng,
+                lat: fallbackAddr.lat ?? fallbackAddr.latitude ?? undefined,
+                lng: fallbackAddr.lng ?? fallbackAddr.longitude ?? undefined,
+                locationPrecision: fallbackAddr.locationPrecision,
+                isApproximate: fallbackAddr.isApproximate,
                 isSet: true,
               };
               updateCurrentLocation(newLoc);
@@ -172,6 +182,33 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
             } else {
               // No addresses left in user account
               clearLocation();
+            }
+          } else {
+            // Sync latest coordinates & precision from backend onto currentLocation
+            const freshLat = stillExists.lat ?? stillExists.latitude ?? undefined;
+            const freshLng = stillExists.lng ?? stillExists.longitude ?? undefined;
+            const freshPrecision = stillExists.locationPrecision;
+            const freshApprox = stillExists.isApproximate;
+            if (
+              cur.lat !== freshLat ||
+              cur.lng !== freshLng ||
+              cur.locationPrecision !== freshPrecision ||
+              cur.isApproximate !== freshApprox
+            ) {
+              const syncedLoc: CurrentLocation = {
+                ...cur,
+                label: stillExists.tag || cur.label || "Home",
+                shortAddress: `${stillExists.line1.slice(0, 24)}, ${stillExists.city}`,
+                fullAddress: `${stillExists.line1}, ${stillExists.line2 ? stillExists.line2 + ", " : ""}${stillExists.city} ${stillExists.pincode}`,
+                lat: freshLat,
+                lng: freshLng,
+                locationPrecision: freshPrecision,
+                isApproximate: freshApprox,
+              };
+              updateCurrentLocation(syncedLoc);
+              if (typeof window !== "undefined") {
+                localStorage.setItem("teffes_current_location", JSON.stringify(syncedLoc));
+              }
             }
           }
         }
@@ -211,8 +248,8 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
             shortAddress: `${fallback.line1.slice(0, 24)}, ${fallback.city}`,
             fullAddress: `${fallback.line1}, ${fallback.line2 ? fallback.line2 + ", " : ""}${fallback.city} ${fallback.pincode}`,
             addressId: fallback._id || fallback.id,
-            lat: (fallback as any).lat,
-            lng: (fallback as any).lng,
+            lat: fallback.lat ?? fallback.latitude ?? undefined,
+            lng: fallback.lng ?? fallback.longitude ?? undefined,
             isSet: true,
           };
           updateCurrentLocation(newLoc);
@@ -350,8 +387,10 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
       shortAddress: `${addr.line1.slice(0, 24)}, ${addr.city}`,
       fullAddress: `${addr.line1}, ${addr.line2 ? addr.line2 + ", " : ""}${addr.city} ${addr.pincode}`,
       addressId: addr._id || addr.id,
-      lat: (addr as any).lat,
-      lng: (addr as any).lng,
+      lat: addr.lat ?? addr.latitude ?? undefined,
+      lng: addr.lng ?? addr.longitude ?? undefined,
+      locationPrecision: addr.locationPrecision,
+      isApproximate: addr.isApproximate,
       isSet: true,
     };
     updateCurrentLocation(newLoc);

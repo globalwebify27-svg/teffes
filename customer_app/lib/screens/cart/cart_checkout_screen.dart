@@ -1,4 +1,5 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/api_endpoints.dart';
@@ -61,6 +62,35 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
   String _selectedStoreId = 'S001';
   bool _showStorePickerInDelivery = false;
   bool _isLoadingStores = false;
+  Map<String, dynamic>? _locationVerification;
+
+  bool _isValidSavedAddressId(AddressModel? addr) {
+    if (addr == null) return false;
+    final id = addr.id.trim();
+    return id.isNotEmpty &&
+        !id.startsWith('gps-') &&
+        !id.startsWith('addr-') &&
+        id != 'loc-selected';
+  }
+
+  bool _needsLocationConfirmation(AddressModel? selAddr, StoreModel? selStore, bool isPickup) {
+    if (isPickup || selAddr == null) return false;
+    final hasValidCoords = selAddr.latitude != null &&
+        selAddr.longitude != null &&
+        selAddr.latitude != 0 &&
+        selAddr.longitude != 0;
+    return !hasValidCoords ||
+        selAddr.isApproximate ||
+        (_locationVerification?['requiresConfirmation'] == true) ||
+        (selStore?.requiresLocationConfirmation == true);
+  }
+
+  bool _isOutsideDeliveryRange(AddressModel? selAddr, StoreModel? selStore, bool isPickup, bool needsConfirm) {
+    if (isPickup || selAddr == null || selStore == null) return false;
+    final radiusLimit = selStore.deliveryRadiusKm ?? 10.0;
+    if (selStore.distanceKm != null && selStore.distanceKm! > radiusLimit) return true;
+    return !needsConfirm && !selStore.isWithinRadius;
+  }
 
   DateTime _getISTNow() {
     final nowUtc = DateTime.now().toUtc();
@@ -291,8 +321,9 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
       final cart = context.read<CartProvider>();
 
       final selAddr = location.selectedAddress;
-      final double? addrLat = selAddr?.latitude ?? location.latitude;
-      final double? addrLng = selAddr?.longitude ?? location.longitude;
+      // Read coordinates strictly from the selected address object (never mix stale GPS)
+      final double? addrLat = (selAddr?.latitude != null && selAddr!.latitude != 0) ? selAddr.latitude : null;
+      final double? addrLng = (selAddr?.longitude != null && selAddr!.longitude != 0) ? selAddr.longitude : null;
 
       final itemsPayload = cart.items.values.map((it) => {
         'productId': it.product.id,
@@ -307,6 +338,9 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
         if (addrLng != null) 'lng': addrLng,
         if (addrLat != null) 'customerLat': addrLat,
         if (addrLng != null) 'customerLng': addrLng,
+        if (selAddr?.locationPrecision != null) 'locationPrecision': selAddr!.locationPrecision,
+        if (selAddr != null) 'isApproximate': selAddr.isApproximate,
+        'city': selAddr?.city ?? '',
         'pincode': selAddr?.pincode ?? '',
         'shippingAddress': location.activeAddressString,
         'address': location.activeAddressString,
@@ -317,6 +351,9 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
       final res = await api.post(ApiEndpoints.availableStores, data: payload);
 
       if (res.data != null && res.data['success'] == true && res.data['stores'] is List) {
+        final locVerif = res.data['locationVerification'] is Map
+            ? Map<String, dynamic>.from(res.data['locationVerification'] as Map)
+            : null;
         final list = (res.data['stores'] as List)
             .asMap()
             .entries
@@ -326,6 +363,7 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
 
         if (list.isNotEmpty && mounted) {
           setState(() {
+            _locationVerification = locVerif;
             _stores = list;
 
             String? suggestedId;
@@ -1089,8 +1127,38 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
       _showAddressPicker(context, location);
       return;
     }
-    if (!isPickup && selAddr != null && (selAddr.latitude == null || selAddr.longitude == null)) {
-      _showPincodeVerificationModal(context, selAddr);
+
+    final needsLocConfirm = _needsLocationConfirmation(selAddr, selStore, isPickup);
+    final isOutOfRadius = _isOutsideDeliveryRange(selAddr, selStore, isPickup, needsLocConfirm);
+
+    if (isOutOfRadius) {
+      final distStr = selStore?.distanceKm != null ? '${selStore!.distanceKm!.toStringAsFixed(1)} km' : 'beyond delivery limit';
+      final radiusLimit = selStore?.deliveryRadiusKm?.toInt() ?? 10;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Delivery is only available within $radiusLimit km of our store (Your address is $distStr away). Please switch to Store Pickup.'),
+          backgroundColor: Colors.amber.shade900,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    if (needsLocConfirm) {
+      final msg = _locationVerification?['message']?.toString() ??
+          'Please confirm your exact street delivery address or detect GPS before placing your order.';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          backgroundColor: Colors.amber.shade900,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      if (selAddr != null && (selAddr.latitude == null || selAddr.longitude == null) && !selAddr.id.startsWith('gps-')) {
+        _showPincodeVerificationModal(context, selAddr);
+      } else {
+        _showAddressPicker(context, location);
+      }
       return;
     }
 
@@ -1102,19 +1170,6 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
         SnackBar(
           content: Text(notice),
           backgroundColor: Colors.red.shade800,
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-      return;
-    }
-    final isOutOfRadius = !isPickup && selAddr != null && (selStore != null && (!selStore.isWithinRadius || (selStore.distanceKm != null && selStore.distanceKm! > (selStore.deliveryRadiusKm ?? 10.0))));
-    if (isOutOfRadius) {
-      final distStr = selStore?.distanceKm != null ? '${selStore!.distanceKm!.toStringAsFixed(1)} km' : 'beyond delivery limit';
-      final radiusLimit = selStore?.deliveryRadiusKm?.toInt() ?? 10;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Delivery is only available within $radiusLimit km of our store (Your address is $distStr away). Please switch to Store Pickup.'),
-          backgroundColor: Colors.amber.shade900,
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -1191,9 +1246,9 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
         : location.activeAddressString;
     final activeInstruction = isPickup ? _pickupInstructionController.text.trim() : _deliveryInstruction;
 
-    final double? custLat = isPickup ? null : (selAddr?.latitude ?? location.latitude);
-    final double? custLng = isPickup ? null : (selAddr?.longitude ?? location.longitude);
-    final String? addressId = (!isPickup && selAddr != null && !selAddr.id.startsWith('gps-')) ? selAddr.id : null;
+    final double? custLat = isPickup ? null : ((selAddr?.latitude != null && selAddr!.latitude != 0) ? selAddr.latitude : null);
+    final double? custLng = isPickup ? null : ((selAddr?.longitude != null && selAddr!.longitude != 0) ? selAddr.longitude : null);
+    final String? addressId = (!isPickup && _isValidSavedAddressId(selAddr)) ? selAddr!.id : null;
     final String? rawPincode = isPickup
         ? null
         : (selAddr?.pincode.isNotEmpty == true
@@ -1372,6 +1427,28 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
           }
           return;
         }
+      } on DioException catch (dioErr) {
+        final respData = dioErr.response?.data;
+        final statusCode = dioErr.response?.statusCode ?? 0;
+        if (statusCode >= 400 && statusCode < 500) {
+          final serverMsg = (respData is Map && respData['message'] != null)
+              ? respData['message'].toString()
+              : 'Unable to verify delivery location or place order. Please review your address.';
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(serverMsg),
+                backgroundColor: Colors.red.shade800,
+                behavior: SnackBarBehavior.floating,
+              ),
+            );
+            if (respData is Map && respData['requiresLocationConfirmation'] == true) {
+              _showAddressPicker(context, location);
+            }
+          }
+          return;
+        }
+        debugPrint('Place order post network error: $dioErr');
       } catch (e) {
         debugPrint('Place order post error: $e');
       }
@@ -1653,6 +1730,29 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
           Navigator.of(context).pushReplacement(
             SmoothPageRoute(page: OrderTrackingScreen(orderId: serverOrder.orderId)),
           );
+        }
+        return;
+      }
+    } on DioException catch (dioErr) {
+      final respData = dioErr.response?.data;
+      final statusCode = dioErr.response?.statusCode ?? 0;
+      debugPrint('[PayU Direct] Server createOrder DioError ($statusCode): $dioErr');
+      if (statusCode >= 400 && statusCode < 500) {
+        final serverMsg = (respData is Map && respData['message'] != null)
+            ? respData['message'].toString()
+            : 'Delivery eligibility or order validation failed. Please confirm your address.';
+        if (mounted) {
+          setState(() => _isPlacingOrder = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(serverMsg),
+              backgroundColor: Colors.red.shade800,
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+          if (respData is Map && respData['requiresLocationConfirmation'] == true) {
+            _showAddressPicker(context, location);
+          }
         }
         return;
       }
@@ -3515,9 +3615,9 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                 builder: (context) {
                   final selAddr = location.selectedAddress;
                   final bool isLocationMissing = !isPickup && selAddr == null;
-                  final bool needsPincodeVerification = !isPickup && selAddr != null && (selAddr.latitude == null || selAddr.longitude == null);
                   final selStore = _selectedStore;
-                  final bool isOutOfRadius = !isPickup && selAddr != null && (selStore != null && (!selStore.isWithinRadius || (selStore.distanceKm != null && selStore.distanceKm! > (selStore.deliveryRadiusKm ?? 10.0))));
+                  final bool needsLocConfirm = _needsLocationConfirmation(selAddr, selStore, isPickup);
+                  final bool isOutOfRadius = _isOutsideDeliveryRange(selAddr, selStore, isPickup, needsLocConfirm);
                   final bool hasOutOfStockItems = items.any((cartItem) {
                     final p = cartItem.product;
                     return !p.inStock ||
@@ -3525,7 +3625,7 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                             selStore.outOfStockProductIds.contains(p.id));
                   });
                   final bool isStoreOperational = selStore != null && selStore.isStoreOperational;
-                  final bool isCheckoutBlocked = cart.subtotal < 200 || (auth.isAuthenticated && !isLocationMissing && (isOutOfRadius || needsPincodeVerification)) || hasOutOfStockItems || !isStoreOperational;
+                  final bool isCheckoutBlocked = cart.subtotal < 200 || (auth.isAuthenticated && !isLocationMissing && (isOutOfRadius || needsLocConfirm)) || hasOutOfStockItems || !isStoreOperational;
 
                   return Column(
                     mainAxisSize: MainAxisSize.min,
@@ -3576,9 +3676,15 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                             ],
                           ),
                         ),
-                      if (needsPincodeVerification)
+                      if (needsLocConfirm && !isOutOfRadius)
                         GestureDetector(
-                          onTap: () => _showPincodeVerificationModal(context, selAddr),
+                          onTap: () {
+                            if (selAddr != null && (selAddr.latitude == null || selAddr.longitude == null) && !selAddr.id.startsWith('gps-')) {
+                              _showPincodeVerificationModal(context, selAddr);
+                            } else {
+                              _showAddressPicker(context, location);
+                            }
+                          },
                           child: Container(
                             margin: const EdgeInsets.only(bottom: 10),
                             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -3589,14 +3695,16 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                             ),
                             child: Row(
                               children: [
-                                const Icon(Icons.pin_drop_rounded, size: 16, color: Color(0xFF1D4ED8)),
+                                const Icon(Icons.edit_location_alt_rounded, size: 16, color: Color(0xFF1D4ED8)),
                                 const SizedBox(width: 8),
-                                const Expanded(
+                                Expanded(
                                   child: Text(
-                                    'Pincode verification required for delivery address.',
-                                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF1E40AF)),
+                                    _locationVerification?['message']?.toString() ??
+                                        'Confirm exact delivery address (complete street & landmark or GPS) to verify delivery range.',
+                                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF1E40AF)),
                                   ),
                                 ),
+                                const SizedBox(width: 6),
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                                   decoration: BoxDecoration(
@@ -3604,7 +3712,7 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                                     borderRadius: BorderRadius.circular(6),
                                   ),
                                   child: const Text(
-                                    'Verify Pincode',
+                                    'Confirm Location',
                                     style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Colors.white),
                                   ),
                                 ),
@@ -3716,7 +3824,15 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                                     : isLocationMissing
                                         ? () => _showAddressPicker(context, location)
                                         : isCheckoutBlocked
-                                            ? (needsPincodeVerification ? () => _showPincodeVerificationModal(context, selAddr!) : null)
+                                            ? (needsLocConfirm
+                                                ? () {
+                                                    if (selAddr != null && (selAddr.latitude == null || selAddr.longitude == null) && !selAddr.id.startsWith('gps-')) {
+                                                      _showPincodeVerificationModal(context, selAddr);
+                                                    } else {
+                                                      _showAddressPicker(context, location);
+                                                    }
+                                                  }
+                                                : null)
                                             : () => _handlePlaceOrder(cart, location, auth),
                             child: _isPlacingOrder
                                 ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))

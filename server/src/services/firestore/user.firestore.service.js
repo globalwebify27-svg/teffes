@@ -296,6 +296,99 @@ const getAddresses = async (userId) => {
   return addresses.map((a) => ({ ...a, _id: a._id || a.id, id: a.id || a._id }));
 };
 
+const toValidCoord = (val) => {
+  if (val === undefined || val === null || val === '') return null;
+  const num = Number(val);
+  return Number.isFinite(num) && num !== 0 ? num : null;
+};
+
+/**
+ * Resolves lat/lng coordinates for an address: prefers explicit coordinates,
+ * keeps existing ones when address text hasn't changed, and geocodes full
+ * street/locality + pincode on create or address edit.
+ */
+const resolveAddressCoordinates = async (addressData = {}, existingAddress = null) => {
+  const explicitLat = toValidCoord(addressData.lat ?? addressData.latitude);
+  const explicitLng = toValidCoord(addressData.lng ?? addressData.longitude);
+  if (explicitLat !== null && explicitLng !== null && explicitLat >= -90 && explicitLat <= 90 && explicitLng >= -180 && explicitLng <= 180) {
+    const explicitApprox = addressData.isApproximate === true || addressData.locationPrecision === 'approximate' || addressData.locationPrecision === 'pincode_cache';
+    return {
+      lat: explicitLat,
+      lng: explicitLng,
+      latitude: explicitLat,
+      longitude: explicitLng,
+      geocodedCity: null,
+      locationPrecision: addressData.locationPrecision || (explicitApprox ? 'approximate' : 'exact'),
+      isApproximate: explicitApprox,
+    };
+  }
+
+  const prevLat = existingAddress ? toValidCoord(existingAddress.lat ?? existingAddress.latitude) : null;
+  const prevLng = existingAddress ? toValidCoord(existingAddress.lng ?? existingAddress.longitude) : null;
+
+  const norm = (v) => String(v || '').trim().toLowerCase();
+  const addressTextChanged = existingAddress
+    ? (
+        (addressData.line1 !== undefined && norm(addressData.line1) !== norm(existingAddress.line1)) ||
+        (addressData.line2 !== undefined && norm(addressData.line2) !== norm(existingAddress.line2)) ||
+        (addressData.city !== undefined && norm(addressData.city) !== norm(existingAddress.city)) ||
+        (addressData.pincode !== undefined && norm(addressData.pincode) !== norm(existingAddress.pincode))
+      )
+    : true;
+
+  if (!addressTextChanged && prevLat !== null && prevLng !== null) {
+    const prevApprox = existingAddress?.isApproximate === true || existingAddress?.locationPrecision === 'approximate' || existingAddress?.locationPrecision === 'pincode_cache';
+    return {
+      lat: prevLat,
+      lng: prevLng,
+      latitude: prevLat,
+      longitude: prevLng,
+      geocodedCity: null,
+      locationPrecision: existingAddress?.locationPrecision || (prevApprox ? 'approximate' : 'exact'),
+      isApproximate: prevApprox,
+    };
+  }
+
+  const effectiveLine1 = (addressData.line1 !== undefined ? addressData.line1 : existingAddress?.line1) || '';
+  const effectiveLine2 = (addressData.line2 !== undefined ? addressData.line2 : existingAddress?.line2) || '';
+  const effectiveCity = (addressData.city !== undefined ? addressData.city : existingAddress?.city) || '';
+  const effectivePincode = (addressData.pincode !== undefined ? addressData.pincode : existingAddress?.pincode) || '';
+  const streetText = [effectiveLine1, effectiveLine2].map((s) => String(s || '').trim()).filter(Boolean).join(', ');
+
+  if (effectivePincode || streetText) {
+    try {
+      const geo = await geocodePincodeOrAddress({
+        pincode: effectivePincode,
+        address: streetText,
+        city: effectiveCity,
+      });
+      if (geo && geo.latitude && geo.longitude) {
+        const precision = geo.precision || (geo.isApproximate ? 'approximate' : 'exact');
+        const isApproximate = Boolean(geo.isApproximate);
+        return {
+          lat: geo.latitude,
+          lng: geo.longitude,
+          latitude: geo.latitude,
+          longitude: geo.longitude,
+          geocodedCity: geo.city || null,
+          locationPrecision: precision,
+          isApproximate,
+        };
+      }
+    } catch (_) {}
+  }
+
+  return {
+    lat: null,
+    lng: null,
+    latitude: null,
+    longitude: null,
+    geocodedCity: null,
+    locationPrecision: 'failed',
+    isApproximate: true,
+  };
+};
+
 const addAddress = async (userId, addressData = {}) => {
   const user = await getUserById(userId);
   if (!user) throw new Error(`User "${userId}" not found`);
@@ -308,25 +401,10 @@ const addAddress = async (userId, addressData = {}) => {
     addresses.forEach((a) => (a.isDefault = false));
   }
 
-  let latitude = addressData.latitude ? Number(addressData.latitude) : null;
-  let longitude = addressData.longitude ? Number(addressData.longitude) : null;
   let city = (addressData.city || 'Ranchi').trim();
-
-  if ((!latitude || !longitude) && (addressData.pincode || addressData.line1)) {
-    try {
-      const geo = await geocodePincodeOrAddress({
-        pincode: addressData.pincode,
-        address: addressData.line1,
-        city: addressData.city,
-      });
-      if (geo && geo.latitude && geo.longitude) {
-        latitude = geo.latitude;
-        longitude = geo.longitude;
-        if (geo.city && (!addressData.city || addressData.city.toLowerCase() === 'ranchi')) {
-          city = geo.city;
-        }
-      }
-    } catch (_) {}
+  const coords = await resolveAddressCoordinates(addressData);
+  if (coords.geocodedCity && (!addressData.city || addressData.city.toLowerCase() === 'ranchi')) {
+    city = coords.geocodedCity;
   }
 
   const newAddress = {
@@ -338,8 +416,12 @@ const addAddress = async (userId, addressData = {}) => {
     city,
     pincode: (addressData.pincode || '').trim(),
     landmark: (addressData.landmark || '').trim(),
-    latitude,
-    longitude,
+    lat: coords.lat,
+    lng: coords.lng,
+    latitude: coords.latitude,
+    longitude: coords.longitude,
+    locationPrecision: coords.locationPrecision,
+    isApproximate: coords.isApproximate,
     isDefault,
   };
 
@@ -362,34 +444,22 @@ const updateAddress = async (userId, addressId, addressData = {}) => {
     addresses.forEach((a) => (a.isDefault = false));
   }
 
-  let latitude = addressData.latitude !== undefined ? (addressData.latitude ? Number(addressData.latitude) : null) : addresses[targetIndex].latitude;
-  let longitude = addressData.longitude !== undefined ? (addressData.longitude ? Number(addressData.longitude) : null) : addresses[targetIndex].longitude;
   let city = addressData.city || addresses[targetIndex].city || 'Ranchi';
-
-  const effectivePincode = addressData.pincode || addresses[targetIndex].pincode;
-  if ((!latitude || !longitude) && effectivePincode) {
-    try {
-      const geo = await geocodePincodeOrAddress({
-        pincode: effectivePincode,
-        address: addressData.line1 || addresses[targetIndex].line1,
-        city: addressData.city || addresses[targetIndex].city,
-      });
-      if (geo && geo.latitude && geo.longitude) {
-        latitude = geo.latitude;
-        longitude = geo.longitude;
-        if (geo.city && (!addressData.city || addressData.city.toLowerCase() === 'ranchi')) {
-          city = geo.city;
-        }
-      }
-    } catch (_) {}
+  const coords = await resolveAddressCoordinates(addressData, addresses[targetIndex]);
+  if (coords.geocodedCity && (!addressData.city || addressData.city.toLowerCase() === 'ranchi')) {
+    city = coords.geocodedCity;
   }
 
   addresses[targetIndex] = {
     ...addresses[targetIndex],
     ...addressData,
     city,
-    latitude,
-    longitude,
+    lat: coords.lat,
+    lng: coords.lng,
+    latitude: coords.latitude,
+    longitude: coords.longitude,
+    locationPrecision: coords.locationPrecision,
+    isApproximate: coords.isApproximate,
     _id: addresses[targetIndex]._id || addresses[targetIndex].id || addressId,
     id: addresses[targetIndex].id || addresses[targetIndex]._id || addressId,
   };
@@ -517,6 +587,7 @@ module.exports = {
   createPrivilegedUser,
   updateUserProfile,
   getAddresses,
+  resolveAddressCoordinates,
   addAddress,
   updateAddress,
   deleteAddress,

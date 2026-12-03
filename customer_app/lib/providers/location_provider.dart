@@ -95,6 +95,9 @@ class LocationProvider with ChangeNotifier {
       }
 
       if (savedId != null && _selectedAddress == null) {
+        final savedPrecision = prefs.getString('selected_addr_precision');
+        final savedApprox = prefs.getBool('selected_addr_is_approx') ??
+            (savedPrecision == 'approximate' || savedPrecision == 'pincode_cache');
         _selectedAddress = AddressModel(
           id: savedId,
           tag: prefs.getString('selected_addr_tag') ?? 'Current Location',
@@ -105,6 +108,8 @@ class LocationProvider with ChangeNotifier {
           landmark: prefs.getString('selected_addr_landmark'),
           latitude: prefs.getDouble('selected_addr_lat'),
           longitude: prefs.getDouble('selected_addr_lng'),
+          locationPrecision: savedPrecision,
+          isApproximate: savedApprox,
           isDefault: false,
         );
         _isGpsDetected = savedId.startsWith('gps-');
@@ -141,6 +146,12 @@ class LocationProvider with ChangeNotifier {
       } else {
         await prefs.remove('selected_addr_lng');
       }
+      if (addr.locationPrecision != null) {
+        await prefs.setString('selected_addr_precision', addr.locationPrecision!);
+      } else {
+        await prefs.remove('selected_addr_precision');
+      }
+      await prefs.setBool('selected_addr_is_approx', addr.isApproximate);
     } catch (_) {}
   }
 
@@ -156,6 +167,8 @@ class LocationProvider with ChangeNotifier {
       await prefs.remove('selected_addr_landmark');
       await prefs.remove('selected_addr_lat');
       await prefs.remove('selected_addr_lng');
+      await prefs.remove('selected_addr_precision');
+      await prefs.remove('selected_addr_is_approx');
     } catch (_) {}
   }
 
@@ -415,20 +428,20 @@ class LocationProvider with ChangeNotifier {
     notifyListeners();
   }
 
-  // High-accuracy offline coordinates for key Indian zones (0ms, 100% resilient)
+  // Verified offline fallback pincode coordinates (marked approximate; never treated as exact street address)
   static final Map<String, Map<String, dynamic>> _pincodeCoordinates = {
-    // Ranchi Hubs & Localities (all 834xxx within ~0-6 km of store)
-    '834001': {'lat': 23.3441, 'lng': 85.3096, 'city': 'Ranchi', 'state': 'Jharkhand'}, // Kishore Ganj / Main Road
-    '834002': {'lat': 23.3320, 'lng': 85.3210, 'city': 'Ranchi', 'state': 'Jharkhand'}, // Doranda / Hinoo
-    '834003': {'lat': 23.3600, 'lng': 85.3350, 'city': 'Ranchi', 'state': 'Jharkhand'}, // Morabadi
-    '834004': {'lat': 23.3750, 'lng': 85.3520, 'city': 'Ranchi', 'state': 'Jharkhand'}, // Bariatu
-    '834005': {'lat': 23.3850, 'lng': 85.3100, 'city': 'Ranchi', 'state': 'Jharkhand'}, // Ratu
-    '834006': {'lat': 23.3620, 'lng': 85.3300, 'city': 'Ranchi', 'state': 'Jharkhand'}, // Kanke
-    '834008': {'lat': 23.3100, 'lng': 85.2900, 'city': 'Ranchi', 'state': 'Jharkhand'}, // Hatia / Dhurwa
-    '834009': {'lat': 23.3700, 'lng': 85.3250, 'city': 'Ranchi', 'state': 'Jharkhand'}, // Morabadi North
-    '834010': {'lat': 23.3750, 'lng': 85.2950, 'city': 'Ranchi', 'state': 'Jharkhand'}, // Ratu Road
-    '834011': {'lat': 23.3400, 'lng': 85.3500, 'city': 'Ranchi', 'state': 'Jharkhand'}, // Kokar / Lalpur
-    '834012': {'lat': 23.3950, 'lng': 85.3350, 'city': 'Ranchi', 'state': 'Jharkhand'}, // BIT Mesra
+    // Ranchi Hubs & Localities (verified coordinates)
+    '834001': {'lat': 23.3780, 'lng': 85.3188, 'city': 'Ranchi', 'state': 'Jharkhand'},
+    '834002': {'lat': 23.3479, 'lng': 85.3033, 'city': 'Ranchi', 'state': 'Jharkhand'},
+    '834003': {'lat': 23.2952, 'lng': 85.3291, 'city': 'Ranchi', 'state': 'Jharkhand'},
+    '834004': {'lat': 23.2991, 'lng': 85.2619, 'city': 'Ranchi', 'state': 'Jharkhand'},
+    '834005': {'lat': 23.3771, 'lng': 85.2878, 'city': 'Ranchi', 'state': 'Jharkhand'},
+    '834006': {'lat': 23.4910, 'lng': 85.3240, 'city': 'Ranchi', 'state': 'Jharkhand'},
+    '834008': {'lat': 23.4021, 'lng': 85.3291, 'city': 'Ranchi', 'state': 'Jharkhand'},
+    '834009': {'lat': 23.4030, 'lng': 85.3601, 'city': 'Ranchi', 'state': 'Jharkhand'},
+    '834010': {'lat': 23.2431, 'lng': 85.3756, 'city': 'Ranchi', 'state': 'Jharkhand'},
+    '834011': {'lat': 23.3520, 'lng': 85.3420, 'city': 'Ranchi', 'state': 'Jharkhand'},
+    '834012': {'lat': 23.3978, 'lng': 85.3860, 'city': 'Ranchi', 'state': 'Jharkhand'},
     // Pune Localities (411xxx ~1300 km away)
     '411038': {'lat': 18.5074, 'lng': 73.8077, 'city': 'Pune', 'state': 'Maharashtra'}, // Kothrud
     '411001': {'lat': 18.5204, 'lng': 73.8567, 'city': 'Pune', 'state': 'Maharashtra'}, // Pune Station
@@ -491,16 +504,44 @@ class LocationProvider with ChangeNotifier {
     }
   }
 
-  /// Geocodes an Indian pincode / address text to coordinates with 3-tier fallback
+  /// Geocodes via authoritative backend `/location/geocode` first (full street + city + pincode),
+  /// only falling back offline with explicit `isApproximate: true` metadata.
   Future<Map<String, dynamic>?> geocodeAddress({
     required String pincode,
     String? address,
     String? city,
   }) async {
     final cleanPin = pincode.replaceAll(RegExp(r'\D'), '').trim();
+    final cleanAddress = (address ?? '').trim();
+    final cleanCity = (city ?? '').trim();
+    if (cleanPin.length != 6 && cleanAddress.isEmpty) return null;
+
+    // 1. Authoritative Backend Geocoding API (uses Google Geocoding + full street resolution)
+    try {
+      final res = await _api.get(
+        ApiEndpoints.geocode,
+        queryParameters: {
+          if (cleanPin.isNotEmpty) 'pincode': cleanPin,
+          if (cleanAddress.isNotEmpty) 'address': cleanAddress,
+          if (cleanCity.isNotEmpty) 'city': cleanCity,
+        },
+      );
+      if (res.data != null && res.data['success'] == true && res.data['latitude'] != null && res.data['longitude'] != null) {
+        return {
+          'latitude': (res.data['latitude'] as num).toDouble(),
+          'longitude': (res.data['longitude'] as num).toDouble(),
+          'city': (res.data['city'] ?? cleanCity).toString(),
+          'state': (res.data['state'] ?? 'Jharkhand').toString(),
+          'pincode': (res.data['pincode'] ?? cleanPin).toString(),
+          'precision': res.data['precision']?.toString() ?? (res.data['isApproximate'] == true ? 'approximate' : 'exact'),
+          'isApproximate': res.data['isApproximate'] == true,
+        };
+      }
+    } catch (_) {}
+
     if (cleanPin.length != 6) return null;
 
-    // 1. Direct Instant In-App Coordinates Table
+    // 2. Direct Instant In-App Pincode Cache Fallback (strictly marked approximate)
     if (_pincodeCoordinates.containsKey(cleanPin)) {
       final hit = _pincodeCoordinates[cleanPin]!;
       return {
@@ -509,46 +550,12 @@ class LocationProvider with ChangeNotifier {
         'city': hit['city'] as String,
         'state': hit['state'] as String,
         'pincode': cleanPin,
+        'precision': 'pincode_cache',
+        'isApproximate': true,
       };
     }
 
-    // 2. Direct Nominatim OpenStreetMap Geocoding (3s timeout)
-    try {
-      final dio = Dio();
-      final nomRes = await dio.get(
-        'https://nominatim.openstreetmap.org/search',
-        queryParameters: {
-          'format': 'json',
-          'postalcode': cleanPin,
-          'country': 'India',
-          'addressdetails': 1,
-        },
-        options: Options(
-          headers: {'User-Agent': 'TeffesCustomerApp/1.0 (contact@teffes.com)'},
-          sendTimeout: const Duration(seconds: 3),
-          receiveTimeout: const Duration(seconds: 3),
-        ),
-      );
-      if (nomRes.data is List && (nomRes.data as List).isNotEmpty) {
-        final item = (nomRes.data as List).first as Map<String, dynamic>;
-        final lat = double.tryParse(item['lat']?.toString() ?? '');
-        final lon = double.tryParse(item['lon']?.toString() ?? '');
-        if (lat != null && lon != null) {
-          final addr = (item['address'] as Map<String, dynamic>?) ?? {};
-          final resCity = addr['city'] ?? addr['town'] ?? addr['village'] ?? city ?? 'Unknown';
-          final resState = addr['state'] ?? 'India';
-          return {
-            'latitude': lat,
-            'longitude': lon,
-            'city': resCity.toString(),
-            'state': resState.toString(),
-            'pincode': cleanPin,
-          };
-        }
-      }
-    } catch (_) {}
-
-    // 3. Indian Postal Region Mathematical Fallback (Guaranteed to return coordinates)
+    // 3. Indian Postal Region Fallback (strictly marked approximate)
     final fallback = _fallbackIndianPincodeCoordinates(cleanPin);
     return {
       'latitude': fallback['lat'] as double,
@@ -556,22 +563,24 @@ class LocationProvider with ChangeNotifier {
       'city': fallback['city'] as String,
       'state': fallback['state'] as String,
       'pincode': cleanPin,
+      'precision': 'pincode_cache',
+      'isApproximate': true,
     };
   }
 
-  /// Automatically resolves coordinates for the selected address in the background if it has a pincode
+  /// Automatically resolves coordinates for the selected address in the background if missing
   Future<bool> autoResolveSelectedAddressCoordinates() async {
     final addr = _selectedAddress;
     if (addr == null) return false;
-    if (addr.latitude != null && addr.longitude != null) return true;
+    if (addr.latitude != null && addr.longitude != null && !addr.isApproximate) return true;
 
     final cleanPin = addr.pincode.replaceAll(RegExp(r'\D'), '').trim();
-    if (cleanPin.length != 6) return false;
+    if (cleanPin.length != 6 && addr.line1.trim().isEmpty) return false;
 
     return await verifyAndSaveAddressCoordinates(addressId: addr.id, pincode: cleanPin);
   }
 
-  /// Verifies an address pincode and saves real coordinates into database & local state
+  /// Asks the backend to authoritatively re-geocode the saved address & store verified coordinates
   Future<bool> verifyAndSaveAddressCoordinates({
     required String addressId,
     required String pincode,
@@ -583,51 +592,36 @@ class LocationProvider with ChangeNotifier {
     final currentAddr = targetIdx != -1 ? _savedAddresses[targetIdx] : _selectedAddress;
     if (currentAddr == null) return false;
 
-    final geo = await geocodeAddress(
-      pincode: cleanPin,
-      address: currentAddr.line1,
-      city: currentAddr.city,
-    );
-
-    final double? lat = geo != null ? (geo['latitude'] as num?)?.toDouble() : null;
-    final double? lng = geo != null ? (geo['longitude'] as num?)?.toDouble() : null;
-    final String resolvedCity = (geo != null && geo['city'] != null) ? geo['city'].toString() : currentAddr.city;
-
-    if (lat == null || lng == null) return false;
-
-    final updated = AddressModel(
-      id: currentAddr.id,
-      tag: currentAddr.tag,
-      line1: currentAddr.line1,
-      line2: currentAddr.line2,
-      city: resolvedCity,
-      pincode: cleanPin,
-      landmark: currentAddr.landmark,
-      latitude: lat,
-      longitude: lng,
-      isDefault: currentAddr.isDefault,
-    );
-
-    if (targetIdx != -1) {
-      _savedAddresses[targetIdx] = updated;
-    }
-    if (_selectedAddress?.id == addressId || _selectedAddress?.id == currentAddr.id) {
-      _selectedAddress = updated;
-      await _persistSelectedAddress(updated);
-    }
-    notifyListeners();
-
     try {
+      // Do NOT send client-side pincode-cache coordinates; let the backend geocode street + city + pincode authoritatively
       final payload = {
+        'line1': currentAddr.line1,
+        'line2': currentAddr.line2,
+        'city': currentAddr.city,
         'pincode': cleanPin,
-        'city': resolvedCity,
-        'latitude': lat,
-        'longitude': lng,
       };
-      await _api.put('${ApiEndpoints.addresses}/$addressId', data: payload);
+      final res = await _api.put('${ApiEndpoints.addresses}/$addressId', data: payload);
+      if (res.data != null && res.data['addresses'] is List) {
+        final serverList = (res.data['addresses'] as List)
+            .map((a) => AddressModel.fromJson(a as Map<String, dynamic>))
+            .toList();
+        if (serverList.isNotEmpty) {
+          _savedAddresses = serverList;
+          final refreshed = serverList.firstWhere(
+            (a) => a.id == addressId,
+            orElse: () => _selectedAddress ?? serverList.first,
+          );
+          if (_selectedAddress?.id == addressId || _selectedAddress?.id == currentAddr.id) {
+            _selectedAddress = refreshed;
+            await _persistSelectedAddress(refreshed);
+          }
+          notifyListeners();
+          return refreshed.latitude != null && refreshed.longitude != null && !refreshed.isApproximate;
+        }
+      }
     } catch (_) {}
 
-    return true;
+    return false;
   }
 
   Future<bool> addAddress({
@@ -642,20 +636,10 @@ class LocationProvider with ChangeNotifier {
     double? longitude,
   }) async {
     final cleanPin = pincode.replaceAll(RegExp(r'\D'), '').trim();
-    double? lat = latitude;
-    double? lng = longitude;
-    String resolvedCity = city.trim().isNotEmpty ? city.trim() : 'Ranchi';
-
-    if ((lat == null || lng == null) && cleanPin.isNotEmpty) {
-      final geo = await geocodeAddress(pincode: cleanPin, address: line1, city: resolvedCity);
-      if (geo != null) {
-        lat = geo['latitude'] as double?;
-        lng = geo['longitude'] as double?;
-        if (city.trim().isEmpty && geo['city'] != null && geo['city'].toString() != 'Unknown') {
-          resolvedCity = geo['city'].toString();
-        }
-      }
-    }
+    // Only send explicit GPS/map-pin coords when supplied; otherwise let backend geocode the full street address authoritatively
+    final double? explicitLat = (latitude != null && latitude != 0) ? latitude : null;
+    final double? explicitLng = (longitude != null && longitude != 0) ? longitude : null;
+    final String resolvedCity = city.trim().isNotEmpty ? city.trim() : 'Ranchi';
 
     final newAddress = AddressModel(
       id: 'addr-${DateTime.now().millisecondsSinceEpoch}',
@@ -665,8 +649,8 @@ class LocationProvider with ChangeNotifier {
       city: resolvedCity,
       pincode: cleanPin,
       landmark: landmark,
-      latitude: lat,
-      longitude: lng,
+      latitude: explicitLat,
+      longitude: explicitLng,
       isDefault: isDefault || _savedAddresses.isEmpty,
     );
 
@@ -685,8 +669,8 @@ class LocationProvider with ChangeNotifier {
         'pincode': cleanPin,
         'landmark': landmark,
         'isDefault': newAddress.isDefault,
-        if (lat != null) 'latitude': lat,
-        if (lng != null) 'longitude': lng,
+        if (explicitLat != null) 'latitude': explicitLat,
+        if (explicitLng != null) 'longitude': explicitLng,
       };
 
       final res = await _api.post(ApiEndpoints.addresses, data: payload);
@@ -706,22 +690,7 @@ class LocationProvider with ChangeNotifier {
             notifyListeners();
           }
         } else if (res.data['address'] != null) {
-          final serverAddr = res.data['address'];
-          final serverId = (serverAddr['id'] ?? serverAddr['_id'])?.toString() ?? newAddress.id;
-          final serverLat = (serverAddr['latitude'] as num?)?.toDouble() ?? lat;
-          final serverLng = (serverAddr['longitude'] as num?)?.toDouble() ?? lng;
-          final enriched = AddressModel(
-            id: serverId,
-            tag: newAddress.tag,
-            line1: newAddress.line1,
-            line2: newAddress.line2,
-            city: serverAddr['city'] ?? newAddress.city,
-            pincode: newAddress.pincode,
-            landmark: newAddress.landmark,
-            latitude: serverLat,
-            longitude: serverLng,
-            isDefault: newAddress.isDefault,
-          );
+          final enriched = AddressModel.fromJson(Map<String, dynamic>.from(res.data['address'] as Map));
           _selectedAddress = enriched;
           _savedAddresses[0] = enriched;
           await _persistSelectedAddress(enriched);
@@ -748,20 +717,10 @@ class LocationProvider with ChangeNotifier {
     double? longitude,
   }) async {
     final cleanPin = pincode.replaceAll(RegExp(r'\D'), '').trim();
-    double? lat = latitude;
-    double? lng = longitude;
-    String resolvedCity = city.trim().isNotEmpty ? city.trim() : 'Ranchi';
-
-    if ((lat == null || lng == null) && cleanPin.isNotEmpty) {
-      final geo = await geocodeAddress(pincode: cleanPin, address: line1, city: resolvedCity);
-      if (geo != null) {
-        lat = geo['latitude'] as double?;
-        lng = geo['longitude'] as double?;
-        if (city.trim().isEmpty && geo['city'] != null && geo['city'].toString() != 'Unknown') {
-          resolvedCity = geo['city'].toString();
-        }
-      }
-    }
+    // Only send explicit GPS/map-pin coords when supplied; otherwise backend invalidates old coords & re-geocodes
+    final double? explicitLat = (latitude != null && latitude != 0) ? latitude : null;
+    final double? explicitLng = (longitude != null && longitude != 0) ? longitude : null;
+    final String resolvedCity = city.trim().isNotEmpty ? city.trim() : 'Ranchi';
 
     final updatedAddress = AddressModel(
       id: id,
@@ -771,8 +730,8 @@ class LocationProvider with ChangeNotifier {
       city: resolvedCity,
       pincode: cleanPin,
       landmark: landmark,
-      latitude: lat,
-      longitude: lng,
+      latitude: explicitLat,
+      longitude: explicitLng,
       isDefault: isDefault,
     );
 
@@ -795,8 +754,8 @@ class LocationProvider with ChangeNotifier {
         'pincode': cleanPin,
         'landmark': landmark,
         'isDefault': isDefault,
-        if (lat != null) 'latitude': lat,
-        if (lng != null) 'longitude': lng,
+        if (explicitLat != null) 'latitude': explicitLat,
+        if (explicitLng != null) 'longitude': explicitLng,
       };
 
       final res = await _api.put('${ApiEndpoints.addresses}/$id', data: payload);

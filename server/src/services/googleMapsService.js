@@ -451,20 +451,22 @@ async function getPlaceDetails(placeId) {
   };
 }
 
-// In-memory fast pincode cache for zero-latency lookups
+// In-memory fast caches:
+// - pincodeCoordinatesCache: pincode-level centroid fallback (used only when no street address is given or as last fallback)
+// - addressCoordinatesCache: full street/locality address lookup cache
 const pincodeCoordinatesCache = new Map([
-  // Ranchi Localities
-  ['834001', { latitude: 23.3441, longitude: 85.3096, city: 'Ranchi', state: 'Jharkhand' }],
-  ['834002', { latitude: 23.3320, longitude: 85.3210, city: 'Ranchi', state: 'Jharkhand' }],
-  ['834003', { latitude: 23.3600, longitude: 85.3350, city: 'Ranchi', state: 'Jharkhand' }],
-  ['834004', { latitude: 23.3750, longitude: 85.3520, city: 'Ranchi', state: 'Jharkhand' }],
-  ['834005', { latitude: 23.3850, longitude: 85.3100, city: 'Ranchi', state: 'Jharkhand' }],
-  ['834006', { latitude: 23.3620, longitude: 85.3300, city: 'Ranchi', state: 'Jharkhand' }],
-  ['834008', { latitude: 23.3100, longitude: 85.2900, city: 'Ranchi', state: 'Jharkhand' }],
-  ['834009', { latitude: 23.3700, longitude: 85.3250, city: 'Ranchi', state: 'Jharkhand' }],
-  ['834010', { latitude: 23.3750, longitude: 85.2950, city: 'Ranchi', state: 'Jharkhand' }],
-  ['834011', { latitude: 23.3400, longitude: 85.3500, city: 'Ranchi', state: 'Jharkhand' }],
-  ['834012', { latitude: 23.3950, longitude: 85.3350, city: 'Ranchi', state: 'Jharkhand' }],
+  // Ranchi Localities (verified coordinates)
+  ['834001', { latitude: 23.3780, longitude: 85.3188, city: 'Ranchi', state: 'Jharkhand' }],
+  ['834002', { latitude: 23.3479, longitude: 85.3033, city: 'Ranchi', state: 'Jharkhand' }],
+  ['834003', { latitude: 23.2952, longitude: 85.3291, city: 'Ranchi', state: 'Jharkhand' }],
+  ['834004', { latitude: 23.2991, longitude: 85.2619, city: 'Ranchi', state: 'Jharkhand' }],
+  ['834005', { latitude: 23.3771, longitude: 85.2878, city: 'Ranchi', state: 'Jharkhand' }],
+  ['834006', { latitude: 23.4910, longitude: 85.3240, city: 'Ranchi', state: 'Jharkhand' }],
+  ['834008', { latitude: 23.4021, longitude: 85.3291, city: 'Ranchi', state: 'Jharkhand' }],
+  ['834009', { latitude: 23.4030, longitude: 85.3601, city: 'Ranchi', state: 'Jharkhand' }],
+  ['834010', { latitude: 23.2431, longitude: 85.3756, city: 'Ranchi', state: 'Jharkhand' }],
+  ['834011', { latitude: 23.3520, longitude: 85.3420, city: 'Ranchi', state: 'Jharkhand' }],
+  ['834012', { latitude: 23.3978, longitude: 85.3860, city: 'Ranchi', state: 'Jharkhand' }],
   // Pune Localities
   ['411038', { latitude: 18.5074, longitude: 73.8077, city: 'Pune', state: 'Maharashtra' }],
   ['411001', { latitude: 18.5204, longitude: 73.8567, city: 'Pune', state: 'Maharashtra' }],
@@ -473,14 +475,343 @@ const pincodeCoordinatesCache = new Map([
   ['411057', { latitude: 18.5913, longitude: 73.7389, city: 'Pune', state: 'Maharashtra' }],
 ]);
 
+const addressCoordinatesCache = new Map();
+const MAX_ADDRESS_CACHE_ENTRIES = 500;
+
+const GOOGLE_EXACT_TYPES = new Set([
+  'street_address',
+  'premise',
+  'subpremise',
+  'establishment',
+  'point_of_interest',
+  'route',
+  'intersection',
+  'sublocality',
+  'sublocality_level_1',
+  'sublocality_level_2',
+  'sublocality_level_3',
+  'neighborhood',
+  'school',
+  'hospital',
+  'park',
+]);
+
+const GOOGLE_COARSE_ONLY_TYPES = new Set([
+  'country',
+  'administrative_area_level_1',
+  'political',
+]);
+
+const NOMINATIM_EXACT_TYPES = new Set([
+  'house',
+  'building',
+  'residential',
+  'road',
+  'street',
+  'pedestrian',
+  'footway',
+  'path',
+  'suburb',
+  'neighbourhood',
+  'quarter',
+  'city_district',
+  'hamlet',
+  'school',
+  'hospital',
+  'amenity',
+  'shop',
+  'commercial',
+  'industrial',
+  'apartments',
+]);
+
+function setAddressCache(key, value) {
+  if (addressCoordinatesCache.size >= MAX_ADDRESS_CACHE_ENTRIES && !addressCoordinatesCache.has(key)) {
+    const oldestKey = addressCoordinatesCache.keys().next().value;
+    if (oldestKey !== undefined) addressCoordinatesCache.delete(oldestKey);
+  }
+  addressCoordinatesCache.set(key, value);
+}
+
+function hasMeaningfulStreetAddress(address, cleanCity, cleanPincode) {
+  if (!address) return false;
+  let stripped = address.toLowerCase();
+  if (cleanPincode) stripped = stripped.replace(new RegExp(`\\b${cleanPincode}\\b`, 'g'), '');
+  if (cleanCity) {
+    const escapedCity = cleanCity.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    stripped = stripped.replace(new RegExp(`\\b${escapedCity}\\b`, 'g'), '');
+  }
+  stripped = stripped.replace(/\b(india|jharkhand)\b/g, '').replace(/[^a-z0-9]/g, '');
+  return stripped.length >= 3;
+}
+
+function buildFullAddressQuery(cleanAddress, cleanCity, cleanPincode) {
+  const parts = [];
+  if (cleanAddress) parts.push(cleanAddress);
+  const lowerAddr = cleanAddress.toLowerCase();
+  if (cleanCity && !lowerAddr.includes(cleanCity.toLowerCase())) {
+    parts.push(cleanCity);
+  }
+  if (cleanPincode && !lowerAddr.includes(cleanPincode)) {
+    parts.push(cleanPincode);
+  }
+  const baseQuery = parts.join(', ').trim();
+  if (!baseQuery) return '';
+  return /\bindia\b/i.test(baseQuery) ? baseQuery : `${baseQuery}, India`;
+}
+
+function checkGeocodeRelevance({
+  formattedAddress = '',
+  resCity = '',
+  resPincode = '',
+  expectedCity = '',
+  expectedPincode = '',
+}) {
+  const cleanResPin = String(resPincode || '').replace(/\D/g, '').trim();
+  const cleanExpPin = String(expectedPincode || '').replace(/\D/g, '').trim();
+  const cleanExpCity = String(expectedCity || '').trim().toLowerCase();
+  const cleanResCity = String(resCity || '').trim().toLowerCase();
+  const formattedLower = String(formattedAddress || '').toLowerCase();
+
+  let pincodeMismatch = false;
+  if (cleanExpPin.length === 6 && cleanResPin.length === 6 && cleanResPin !== cleanExpPin) {
+    // Different postal region prefix (e.g., 834xxx vs 800xxx / 411xxx) is a clear wrong-location match
+    if (cleanResPin.slice(0, 3) !== cleanExpPin.slice(0, 3)) {
+      return { relevant: false, pincodeMismatch: true, reason: 'pincode_region_mismatch' };
+    }
+    pincodeMismatch = true;
+  }
+
+  if (cleanExpCity.length >= 3) {
+    const cityMatchesText = formattedLower.includes(cleanExpCity) || (cleanResCity && cleanResCity.includes(cleanExpCity));
+    const pincodeConfirms = cleanExpPin.length === 6 && cleanResPin === cleanExpPin;
+    if (!cityMatchesText && !pincodeConfirms) {
+      return { relevant: false, pincodeMismatch, reason: 'city_mismatch' };
+    }
+  }
+
+  return { relevant: true, pincodeMismatch };
+}
+
+async function queryGoogleGeocoding(
+  query,
+  apiKey,
+  { fallbackCity = 'Ranchi', fallbackPincode = '', expectedCity = '', expectedPincode = '', hasStreet = false } = {}
+) {
+  if (!query || !apiKey || apiKey.includes('placeholder') || apiKey.includes('your_')) {
+    return null;
+  }
+  try {
+    const url = `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(query)}&key=${apiKey}&region=in`;
+    const response = await fetch(url);
+    if (!response.ok) return null;
+    const data = await response.json();
+    if (data.status === 'OK' && Array.isArray(data.results) && data.results.length > 0) {
+      const res = data.results[0];
+      const loc = res.geometry?.location;
+      const types = Array.isArray(res.types) ? res.types : [];
+      const locationType = res.geometry?.location_type || 'APPROXIMATE';
+
+      // Reject country-only or state-only geocode centers
+      const isTooCoarse = types.length > 0 && types.every((t) => GOOGLE_COARSE_ONLY_TYPES.has(t));
+      if (!loc || !loc.lat || !loc.lng || isTooCoarse) {
+        return null;
+      }
+
+      let resCity = '';
+      let resState = 'Jharkhand';
+      let resPincode = '';
+      for (const comp of res.address_components || []) {
+        if (comp.types.includes('locality')) resCity = comp.long_name;
+        if (!resCity && comp.types.includes('administrative_area_level_2')) resCity = comp.long_name;
+        if (comp.types.includes('administrative_area_level_1')) resState = comp.long_name;
+        if (comp.types.includes('postal_code')) resPincode = comp.long_name;
+      }
+
+      const relevance = checkGeocodeRelevance({
+        formattedAddress: res.formatted_address,
+        resCity,
+        resPincode,
+        expectedCity,
+        expectedPincode,
+      });
+      if (!relevance.relevant) {
+        return null;
+      }
+
+      const hasFineType = types.some((t) => GOOGLE_EXACT_TYPES.has(t));
+      const isExact = Boolean(
+        hasStreet &&
+        locationType !== 'APPROXIMATE' &&
+        hasFineType &&
+        !types.includes('postal_code') &&
+        !relevance.pincodeMismatch
+      );
+
+      return {
+        success: true,
+        latitude: loc.lat,
+        longitude: loc.lng,
+        city: resCity || fallbackCity || 'Ranchi',
+        state: resState,
+        pincode: resPincode || fallbackPincode,
+        formattedAddress: res.formatted_address,
+        provider: 'google',
+        precision: isExact ? 'exact' : 'approximate',
+        isApproximate: !isExact,
+        locationSource: isExact ? 'street_address' : (hasStreet ? 'locality' : 'pincode'),
+        locationType,
+      };
+    }
+  } catch (e) {
+    console.warn('[geocodePincodeOrAddress] Google Geocode warning:', e.message);
+  }
+  return null;
+}
+
+async function queryNominatimGeocoding({
+  pincode = '',
+  addressQuery = '',
+  fallbackCity = '',
+  expectedCity = '',
+  expectedPincode = '',
+  hasStreet = false,
+} = {}) {
+  try {
+    const nomUrl = addressQuery
+      ? `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(addressQuery)}&countrycodes=in&addressdetails=1`
+      : `https://nominatim.openstreetmap.org/search?format=json&postalcode=${encodeURIComponent(pincode)}&country=India&addressdetails=1`;
+
+    const nomRes = await fetch(nomUrl, {
+      headers: { 'User-Agent': 'TeffesApp/1.0 (contact@teffes.com)' },
+    });
+    if (!nomRes.ok) return null;
+    const list = await nomRes.json();
+    if (Array.isArray(list) && list.length > 0) {
+      const item = list[0];
+      const lat = parseFloat(item.lat);
+      const lon = parseFloat(item.lon);
+      if (isNaN(lat) || isNaN(lon)) return null;
+
+      const addrType = String(item.addresstype || item.type || '').toLowerCase();
+      if (addrType === 'country' || addrType === 'state') {
+        return null;
+      }
+
+      const addr = item.address || {};
+      const resCity = addr.city || addr.town || addr.village || addr.county || '';
+      const resPincode = addr.postcode || '';
+
+      const relevance = checkGeocodeRelevance({
+        formattedAddress: item.display_name,
+        resCity,
+        resPincode,
+        expectedCity,
+        expectedPincode,
+      });
+      if (!relevance.relevant) {
+        return null;
+      }
+
+      const isFineNominatim =
+        NOMINATIM_EXACT_TYPES.has(addrType) ||
+        NOMINATIM_EXACT_TYPES.has(String(item.type || '').toLowerCase()) ||
+        (['building', 'highway', 'amenity', 'shop'].includes(String(item.class || '').toLowerCase()) &&
+          !['city', 'state', 'country', 'county'].includes(addrType));
+
+      const isExact = Boolean(hasStreet && isFineNominatim && !relevance.pincodeMismatch);
+
+      return {
+        success: true,
+        latitude: lat,
+        longitude: lon,
+        city: resCity || fallbackCity || 'Unknown',
+        state: addr.state || 'India',
+        pincode: resPincode || pincode || '',
+        formattedAddress: item.display_name,
+        provider: 'nominatim',
+        precision: isExact ? 'exact' : 'approximate',
+        isApproximate: !isExact,
+        locationSource: isExact ? 'street_address' : (hasStreet ? 'locality' : 'pincode'),
+      };
+    }
+  } catch (e) {
+    console.warn('[geocodePincodeOrAddress] Nominatim warning:', e.message);
+  }
+  return null;
+}
+
 /**
- * Geocodes an Indian Pincode or full address text to real Latitude & Longitude.
- * Returns { success: true, latitude, longitude, city, state, pincode } or null.
+ * Geocodes an Indian full address text (preferred when provided) or 6-digit Pincode
+ * to real Latitude & Longitude with explicit precision metadata:
+ * precision: 'exact' | 'approximate' | 'pincode_cache'
+ * Returns { success: true, latitude, longitude, city, state, pincode, precision, isApproximate, locationSource, provider } or null.
  */
 async function geocodePincodeOrAddress({ pincode = '', address = '', city = '' }) {
   const cleanPincode = (pincode || '').toString().replace(/\D/g, '').trim();
+  const cleanAddress = (address || '').toString().trim();
+  const cleanCity = (city || '').toString().trim();
+  const apiKey = getApiKey();
 
-  // 1. Instant Cache Lookup
+  const hasStreet = hasMeaningfulStreetAddress(cleanAddress, cleanCity, cleanPincode);
+
+  // 1. Full street/locality geocoding first so specific addresses (e.g. Dhurwa vs Bariatu) are never masked by a pincode cache
+  if (hasStreet) {
+    const cacheKey = [cleanAddress, cleanCity, cleanPincode].filter(Boolean).join('|').toLowerCase().replace(/\s+/g, ' ');
+    if (addressCoordinatesCache.has(cacheKey)) {
+      const cached = addressCoordinatesCache.get(cacheKey);
+      return { success: true, ...cached, provider: 'cache' };
+    }
+
+    const fullQuery = buildFullAddressQuery(cleanAddress, cleanCity, cleanPincode);
+    const googleStreet = await queryGoogleGeocoding(fullQuery, apiKey, {
+      fallbackCity: cleanCity || 'Ranchi',
+      fallbackPincode: cleanPincode,
+      expectedCity: cleanCity,
+      expectedPincode: cleanPincode,
+      hasStreet: true,
+    });
+    if (googleStreet) {
+      setAddressCache(cacheKey, {
+        latitude: googleStreet.latitude,
+        longitude: googleStreet.longitude,
+        city: googleStreet.city,
+        state: googleStreet.state,
+        pincode: googleStreet.pincode,
+        formattedAddress: googleStreet.formattedAddress,
+        precision: googleStreet.precision,
+        isApproximate: googleStreet.isApproximate,
+        locationSource: googleStreet.locationSource,
+      });
+      return googleStreet;
+    }
+
+    const nomStreetQuery = fullQuery.replace(/,\s*India$/i, '').trim();
+    const nomStreet = await queryNominatimGeocoding({
+      pincode: cleanPincode,
+      addressQuery: nomStreetQuery,
+      fallbackCity: cleanCity,
+      expectedCity: cleanCity,
+      expectedPincode: cleanPincode,
+      hasStreet: true,
+    });
+    if (nomStreet) {
+      setAddressCache(cacheKey, {
+        latitude: nomStreet.latitude,
+        longitude: nomStreet.longitude,
+        city: nomStreet.city,
+        state: nomStreet.state,
+        pincode: nomStreet.pincode,
+        formattedAddress: nomStreet.formattedAddress,
+        precision: nomStreet.precision,
+        isApproximate: nomStreet.isApproximate,
+        locationSource: nomStreet.locationSource,
+      });
+      return nomStreet;
+    }
+  }
+
+  // 2. Pincode-only cache lookup (or fallback when street query returned no relevant match)
   if (cleanPincode.length === 6 && pincodeCoordinatesCache.has(cleanPincode)) {
     const cached = pincodeCoordinatesCache.get(cleanPincode);
     return {
@@ -491,104 +822,64 @@ async function geocodePincodeOrAddress({ pincode = '', address = '', city = '' }
       state: cached.state,
       pincode: cleanPincode,
       provider: 'cache',
+      precision: 'pincode_cache',
+      isApproximate: true,
+      locationSource: 'pincode_cache',
     };
   }
 
-  const apiKey = getApiKey();
-
-  // 2. Try Google Geocoding API if key configured
-  if (apiKey && !apiKey.includes('placeholder') && !apiKey.includes('your_')) {
-    try {
-      const query = cleanPincode.length === 6
-        ? `${cleanPincode}, India`
-        : `${address || ''} ${city || ''} ${cleanPincode}`.trim();
-
-      const url = `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(query)}&key=${apiKey}&region=in`;
-      const response = await fetch(url);
-      if (response.ok) {
-        const data = await response.json();
-        if (data.status === 'OK' && data.results && data.results.length > 0) {
-          const res = data.results[0];
-          const loc = res.geometry?.location;
-          if (loc && loc.lat && loc.lng) {
-            let resCity = city || 'Ranchi';
-            let resState = 'Jharkhand';
-            for (const comp of res.address_components || []) {
-              if (comp.types.includes('locality')) resCity = comp.long_name;
-              if (comp.types.includes('administrative_area_level_1')) resState = comp.long_name;
-            }
-            if (cleanPincode.length === 6) {
-              pincodeCoordinatesCache.set(cleanPincode, {
-                latitude: loc.lat,
-                longitude: loc.lng,
-                city: resCity,
-                state: resState,
-              });
-            }
-            return {
-              success: true,
-              latitude: loc.lat,
-              longitude: loc.lng,
-              city: resCity,
-              state: resState,
-              pincode: cleanPincode,
-              formattedAddress: res.formatted_address,
-              provider: 'google',
-            };
-          }
-        }
-      }
-    } catch (e) {
-      console.warn('[geocodePincodeOrAddress] Google Geocode warning:', e.message);
+  // 3. Google Geocoding fallback for pincode/city (always approximate)
+  const pincodeQuery = cleanPincode.length === 6
+    ? `${cleanPincode}${cleanCity ? `, ${cleanCity}` : ''}, India`
+    : `${cleanAddress || ''} ${cleanCity || ''} ${cleanPincode}`.trim();
+  const googlePin = await queryGoogleGeocoding(pincodeQuery, apiKey, {
+    fallbackCity: cleanCity || 'Ranchi',
+    fallbackPincode: cleanPincode,
+    expectedCity: cleanPincode.length === 6 ? '' : cleanCity,
+    expectedPincode: cleanPincode,
+    hasStreet: false,
+  });
+  if (googlePin) {
+    if (cleanPincode.length === 6 && !hasStreet) {
+      pincodeCoordinatesCache.set(cleanPincode, {
+        latitude: googlePin.latitude,
+        longitude: googlePin.longitude,
+        city: googlePin.city,
+        state: googlePin.state,
+      });
     }
+    return {
+      ...googlePin,
+      precision: 'approximate',
+      isApproximate: true,
+      locationSource: 'pincode',
+    };
   }
 
-  // 3. Try OpenStreetMap Nominatim
-  try {
-    let nomUrl = '';
-    if (cleanPincode.length === 6) {
-      nomUrl = `https://nominatim.openstreetmap.org/search?format=json&postalcode=${cleanPincode}&country=India&addressdetails=1`;
-    } else {
-      const q = `${address || ''} ${city || ''}`.trim();
-      nomUrl = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(q)}&countrycodes=in&addressdetails=1`;
+  // 4. Nominatim fallback for pincode/city (always approximate)
+  const nomPin = await queryNominatimGeocoding({
+    pincode: cleanPincode.length === 6 ? cleanPincode : '',
+    addressQuery: cleanPincode.length === 6 ? '' : `${cleanAddress || ''} ${cleanCity || ''}`.trim(),
+    fallbackCity: cleanCity,
+    expectedCity: cleanPincode.length === 6 ? '' : cleanCity,
+    expectedPincode: cleanPincode,
+    hasStreet: false,
+  });
+  if (nomPin) {
+    if (cleanPincode.length === 6 && !hasStreet) {
+      pincodeCoordinatesCache.set(cleanPincode, {
+        latitude: nomPin.latitude,
+        longitude: nomPin.longitude,
+        city: nomPin.city,
+        state: nomPin.state,
+      });
     }
-
-    const nomRes = await fetch(nomUrl, {
-      headers: { 'User-Agent': 'TeffesApp/1.0 (contact@teffes.com)' },
-    });
-    if (nomRes.ok) {
-      const list = await nomRes.json();
-      if (Array.isArray(list) && list.length > 0) {
-        const item = list[0];
-        const lat = parseFloat(item.lat);
-        const lon = parseFloat(item.lon);
-        if (!isNaN(lat) && !isNaN(lon)) {
-          const addr = item.address || {};
-          const resCity = addr.city || addr.town || addr.village || addr.county || city || 'Unknown';
-          const resState = addr.state || 'India';
-          if (cleanPincode.length === 6) {
-            pincodeCoordinatesCache.set(cleanPincode, {
-              latitude: lat,
-              longitude: lon,
-              city: resCity,
-              state: resState,
-            });
-          }
-          return {
-            success: true,
-            latitude: lat,
-            longitude: lon,
-            city: resCity,
-            state: resState,
-            pincode: cleanPincode || addr.postcode || '',
-            formattedAddress: item.display_name,
-            provider: 'nominatim',
-          };
-        }
-      }
-    }
-  } catch (e) {
-    console.warn('[geocodePincodeOrAddress] Nominatim warning:', e.message);
+    return {
+      ...nomPin,
+      precision: 'approximate',
+      isApproximate: true,
+      locationSource: 'pincode',
+    };
   }
 
   return null;

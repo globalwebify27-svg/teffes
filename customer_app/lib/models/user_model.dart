@@ -8,6 +8,8 @@ class AddressModel {
   final String? landmark;
   final double? latitude;
   final double? longitude;
+  final String? locationPrecision;
+  final bool isApproximate;
   final bool isDefault;
 
   AddressModel({
@@ -20,6 +22,8 @@ class AddressModel {
     this.landmark,
     this.latitude,
     this.longitude,
+    this.locationPrecision,
+    this.isApproximate = false,
     this.isDefault = false,
   });
 
@@ -44,6 +48,10 @@ class AddressModel {
       landmark: json['landmark'],
       latitude: (json['latitude'] as num?)?.toDouble() ?? (json['lat'] as num?)?.toDouble(),
       longitude: (json['longitude'] as num?)?.toDouble() ?? (json['lng'] as num?)?.toDouble(),
+      locationPrecision: json['locationPrecision']?.toString(),
+      isApproximate: json['isApproximate'] == true ||
+          json['locationPrecision'] == 'approximate' ||
+          json['locationPrecision'] == 'pincode_cache',
       isDefault: json['isDefault'] ?? false,
     );
   }
@@ -58,6 +66,8 @@ class AddressModel {
       'landmark': landmark,
       'latitude': latitude,
       'longitude': longitude,
+      'locationPrecision': locationPrecision,
+      'isApproximate': isApproximate,
       'isDefault': isDefault,
     };
   }

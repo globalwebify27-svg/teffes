@@ -205,35 +205,155 @@ const createOrder = async (req, res, next) => {
 
     const resolvedFulfillmentType = isPickup ? 'pickup' : 'delivery';
 
-    let custLat = req.body.customerLat !== undefined ? Number(req.body.customerLat) : (req.body.lat !== undefined ? Number(req.body.lat) : null);
-    let custLng = req.body.customerLng !== undefined ? Number(req.body.customerLng) : (req.body.lng !== undefined ? Number(req.body.lng) : null);
+    const parseOrderCoord = (val, isLat = true) => {
+      if (val === undefined || val === null || val === '') return null;
+      const num = Number(val);
+      if (!Number.isFinite(num) || num === 0) return null;
+      return isLat ? (num >= -90 && num <= 90 ? num : null) : (num >= -180 && num <= 180 ? num : null);
+    };
 
-    // ─── Delivery Radius Restriction Check (Pure Geolocation & Store Policy) ───
+    let custLat = null;
+    let custLng = null;
+    let locationPrecision = 'failed';
+    let isApproximateLocation = true;
+    let authoritativeSavedAddress = null;
+
+    // ─── Delivery Radius Restriction & Ownership Check (Fail-Closed Geolocation) ───
     if (!isPickup) {
       const maxRadius = typeof storeDoc?.deliveryRadiusKm === 'number' ? storeDoc.deliveryRadiusKm : 10;
+      const isGuestCustomer = Boolean(
+        req.user?.isGuest ||
+        user?.isGuest ||
+        String(userId).toLowerCase().includes('guest')
+      );
+      const rawAddressId = addressId !== undefined && addressId !== null ? String(addressId).trim() : '';
+      const normalizedAddressId = rawAddressId && rawAddressId !== 'loc-selected' ? rawAddressId : '';
 
-      if ((!custLat || !custLng) && addressId) {
-        const addrDoc = await getDoc('addresses', String(addressId)).catch(() => null);
-        if (addrDoc) {
-          custLat = addrDoc.lat !== undefined ? Number(addrDoc.lat) : (addrDoc.latitude !== undefined ? Number(addrDoc.latitude) : null);
-          custLng = addrDoc.lng !== undefined ? Number(addrDoc.lng) : (addrDoc.longitude !== undefined ? Number(addrDoc.longitude) : null);
+      if (normalizedAddressId) {
+        if (isGuestCustomer) {
+          return res.status(403).json({
+            success: false,
+            code: 'ADDRESS_OWNERSHIP_INVALID',
+            message: 'Guest checkout cannot reference a saved account address.',
+          });
         }
-      }
 
-      if (!custLat || !custLng) {
+        const userAddresses = Array.isArray(user.addresses) ? user.addresses : [];
+        const matchedAddrIdx = userAddresses.findIndex(
+          (a) => String(a._id || a.id) === normalizedAddressId
+        );
+        if (matchedAddrIdx === -1) {
+          return res.status(403).json({
+            success: false,
+            code: 'ADDRESS_OWNERSHIP_INVALID',
+            message: 'Selected delivery address does not belong to your account or could not be found.',
+          });
+        }
+
+        authoritativeSavedAddress = userAddresses[matchedAddrIdx];
+        const savedLat = parseOrderCoord(authoritativeSavedAddress.lat ?? authoritativeSavedAddress.latitude, true);
+        const savedLng = parseOrderCoord(authoritativeSavedAddress.lng ?? authoritativeSavedAddress.longitude, false);
+        const savedPrecision = authoritativeSavedAddress.locationPrecision ||
+          (authoritativeSavedAddress.isApproximate === true ? 'approximate' : (savedLat !== null && savedLng !== null ? 'exact' : null));
+        const savedIsApprox = authoritativeSavedAddress.isApproximate === true ||
+          savedPrecision === 'approximate' ||
+          savedPrecision === 'pincode_cache';
+
+        if (savedLat !== null && savedLng !== null && !savedIsApprox) {
+          // Use persisted saved-address coordinates authoritatively; do not trust spoofed client coords
+          custLat = savedLat;
+          custLng = savedLng;
+          locationPrecision = savedPrecision || 'exact';
+          isApproximateLocation = false;
+        } else {
+          // Server-side resolve from the saved address record itself
+          const savedStreet = [authoritativeSavedAddress.line1, authoritativeSavedAddress.line2]
+            .map((s) => String(s || '').trim())
+            .filter(Boolean)
+            .join(', ');
+          const savedPin = String(authoritativeSavedAddress.pincode || '').replace(/\D/g, '').trim();
+          const savedCity = String(authoritativeSavedAddress.city || '').trim();
+          if (savedPin || savedStreet) {
+            try {
+              const { geocodePincodeOrAddress } = require('../services/googleMapsService');
+              const geo = await geocodePincodeOrAddress({
+                pincode: savedPin,
+                address: savedStreet,
+                city: savedCity,
+              });
+              if (geo && geo.latitude && geo.longitude) {
+                custLat = parseOrderCoord(geo.latitude, true);
+                custLng = parseOrderCoord(geo.longitude, false);
+                locationPrecision = geo.precision || (geo.isApproximate ? 'approximate' : 'exact');
+                isApproximateLocation = Boolean(geo.isApproximate);
+
+                if (custLat !== null && custLng !== null && !isApproximateLocation && (savedLat === null || savedLng === null)) {
+                  const updatedAddresses = [...userAddresses];
+                  updatedAddresses[matchedAddrIdx] = {
+                    ...authoritativeSavedAddress,
+                    lat: custLat,
+                    lng: custLng,
+                    latitude: custLat,
+                    longitude: custLng,
+                    locationPrecision,
+                    isApproximate: false,
+                  };
+                  await updateDoc('users', String(user.id), { addresses: updatedAddresses }).catch(() => {});
+                }
+              }
+            } catch (_) {}
+          }
+        }
+      } else {
+        // Guest checkout or Live GPS checkout (no saved addressId)
         const addrText = String(shippingAddress || req.body.address || '').trim();
+        if (!addrText) {
+          return res.status(400).json({
+            success: false,
+            code: 'LOCATION_CONFIRMATION_REQUIRED',
+            requiresLocationConfirmation: true,
+            message: 'Please provide or confirm your delivery address before placing a delivery order.',
+          });
+        }
+
+        const clientLat = parseOrderCoord(req.body.customerLat ?? req.body.lat ?? req.body.latitude, true);
+        const clientLng = parseOrderCoord(req.body.customerLng ?? req.body.lng ?? req.body.longitude, false);
         const pinMatch = addrText.match(/\b\d{6}\b/);
-        const pin = pinMatch ? pinMatch[0] : (req.body.pincode || '');
-        if (pin || addrText) {
+        const pin = String(req.body.pincode || (pinMatch ? pinMatch[0] : '')).replace(/\D/g, '').trim();
+        const cityHint = (req.body.city || '').toString().trim();
+        const isExplicitNonRanchiPincode = pin && pin.length === 6 && !pin.startsWith('834');
+        const clientReqApprox =
+          req.body.isApproximate === true ||
+          req.body.locationPrecision === 'approximate' ||
+          req.body.locationPrecision === 'pincode_cache';
+
+        if (clientLat !== null && clientLng !== null && !isExplicitNonRanchiPincode && !clientReqApprox) {
+          custLat = clientLat;
+          custLng = clientLng;
+          locationPrecision = req.body.locationPrecision || 'exact';
+          isApproximateLocation = false;
+        } else if (pin || addrText) {
           try {
             const { geocodePincodeOrAddress } = require('../services/googleMapsService');
-            const geo = await geocodePincodeOrAddress({ pincode: pin, address: addrText });
+            const geo = await geocodePincodeOrAddress({ pincode: pin, address: addrText, city: cityHint });
             if (geo && geo.latitude && geo.longitude) {
-              custLat = geo.latitude;
-              custLng = geo.longitude;
+              custLat = parseOrderCoord(geo.latitude, true);
+              custLng = parseOrderCoord(geo.longitude, false);
+              locationPrecision = geo.precision || (geo.isApproximate ? 'approximate' : 'exact');
+              isApproximateLocation = Boolean(geo.isApproximate);
             }
           } catch (_) {}
         }
+      }
+
+      if (custLat === null || custLng === null) {
+        return res.status(400).json({
+          success: false,
+          code: 'LOCATION_CONFIRMATION_REQUIRED',
+          requiresLocationConfirmation: true,
+          locationPrecision: 'failed',
+          message: 'We could not verify your delivery location coordinates. Please select or confirm your exact delivery address or detect your GPS location (or choose Store Pickup).',
+        });
       }
 
       let storeLat = 23.3441;
@@ -246,16 +366,27 @@ const createOrder = async (req, res, next) => {
         storeLng = 85.321;
       }
 
-      if (custLat && custLng) {
-        const distKm = calculateDistanceKm(custLat, custLng, storeLat, storeLng);
-        if (distKm !== null && distKm > maxRadius) {
-          return res.status(400).json({
-            success: false,
-            message: `We only accept delivery orders within ${maxRadius} km of our store. Your delivery address is ${distKm.toFixed(1)} km away. You can choose Store Pickup instead.`,
-            distanceKm: Number(distKm.toFixed(1)),
-            maxRadiusKm: maxRadius,
-          });
-        }
+      const distKm = calculateDistanceKm(custLat, custLng, storeLat, storeLng);
+      if (distKm === null || distKm > maxRadius) {
+        return res.status(400).json({
+          success: false,
+          code: 'OUTSIDE_DELIVERY_RADIUS',
+          message: `We only accept delivery orders within ${maxRadius} km of our store. Your delivery address is ${distKm !== null ? distKm.toFixed(1) : 'outside'} km away. You can choose Store Pickup instead.`,
+          distanceKm: distKm !== null ? Number(distKm.toFixed(1)) : null,
+          maxRadiusKm: maxRadius,
+        });
+      }
+
+      if (isApproximateLocation || locationPrecision === 'approximate' || locationPrecision === 'pincode_cache') {
+        return res.status(400).json({
+          success: false,
+          code: 'APPROXIMATE_LOCATION_CONFIRMATION_REQUIRED',
+          requiresLocationConfirmation: true,
+          isApproximate: true,
+          locationPrecision,
+          distanceKm: Number(distKm.toFixed(1)),
+          message: 'Only an approximate pincode or area location could be resolved for your address. Please enter a complete street address & landmark or use GPS detection to confirm delivery.',
+        });
       }
     }
 

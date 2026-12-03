@@ -1,5 +1,5 @@
 const { getDoc, updateDoc } = require('../lib/firestore');
-const { getUserById } = require('../services/firestore/user.firestore.service');
+const { getUserById, resolveAddressCoordinates } = require('../services/firestore/user.firestore.service');
 
 /**
  * GET /api/user/cart
@@ -196,11 +196,18 @@ const addAddress = async (req, res, next) => {
     const resolvedCity = typeof req.body.city === 'string' && req.body.city.trim()
       ? req.body.city.trim()
       : 'Ranchi';
+    const coords = await resolveAddressCoordinates(req.body);
     const newAddress = {
       id: newAddressId,
       _id: newAddressId,
       ...req.body,
       city: resolvedCity,
+      lat: coords.lat,
+      lng: coords.lng,
+      latitude: coords.latitude,
+      longitude: coords.longitude,
+      locationPrecision: coords.locationPrecision,
+      isApproximate: coords.isApproximate,
     };
 
     if (newAddress.isDefault || addresses.length === 0) {
@@ -241,10 +248,18 @@ const updateAddress = async (req, res, next) => {
       ? (typeof req.body.city === 'string' && req.body.city.trim() ? req.body.city.trim() : 'Ranchi')
       : (addresses[targetIdx].city || 'Ranchi');
 
+    const coords = await resolveAddressCoordinates(req.body, addresses[targetIdx]);
+
     addresses[targetIdx] = {
       ...addresses[targetIdx],
       ...req.body,
       city: resolvedCity,
+      lat: coords.lat,
+      lng: coords.lng,
+      latitude: coords.latitude,
+      longitude: coords.longitude,
+      locationPrecision: coords.locationPrecision,
+      isApproximate: coords.isApproximate,
       id: addresses[targetIdx].id || addresses[targetIdx]._id,
       _id: addresses[targetIdx]._id || addresses[targetIdx].id,
     };

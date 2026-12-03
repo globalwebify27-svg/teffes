@@ -55,8 +55,23 @@ const getAvailableStoresHandler = async (req, res, next) => {
     }
     items = Array.isArray(items) ? items : [];
 
-    let customerLat = req.body?.lat !== undefined ? Number(req.body.lat) : (req.body?.customerLat !== undefined ? Number(req.body.customerLat) : (req.query?.lat !== undefined ? Number(req.query.lat) : (req.query?.customerLat !== undefined ? Number(req.query.customerLat) : null)));
-    let customerLng = req.body?.lng !== undefined ? Number(req.body.lng) : (req.body?.customerLng !== undefined ? Number(req.body.customerLng) : (req.query?.lng !== undefined ? Number(req.query.lng) : (req.query?.customerLng !== undefined ? Number(req.query.customerLng) : null)));
+    const parseCoord = (val, isLat = true) => {
+      if (val === undefined || val === null || val === '') return null;
+      const num = Number(val);
+      if (!Number.isFinite(num) || num === 0) return null;
+      return isLat ? (num >= -90 && num <= 90 ? num : null) : (num >= -180 && num <= 180 ? num : null);
+    };
+
+    let customerLat = parseCoord(req.body?.lat ?? req.body?.customerLat ?? req.body?.latitude ?? req.query?.lat ?? req.query?.customerLat ?? req.query?.latitude, true);
+    let customerLng = parseCoord(req.body?.lng ?? req.body?.customerLng ?? req.body?.longitude ?? req.query?.lng ?? req.query?.customerLng ?? req.query?.longitude, false);
+    const clientLocationPrecision = String(req.body?.locationPrecision || req.query?.locationPrecision || '').trim();
+    const clientMarkedApproximate = req.body?.isApproximate === true || req.query?.isApproximate === 'true' || clientLocationPrecision === 'approximate' || clientLocationPrecision === 'pincode_cache';
+
+    let locationPrecision = (customerLat !== null && customerLng !== null)
+      ? (clientMarkedApproximate ? (clientLocationPrecision || 'approximate') : 'exact')
+      : 'failed';
+    let isApproximateLocation = (customerLat !== null && customerLng !== null) ? clientMarkedApproximate : true;
+    let locationSource = (customerLat !== null && customerLng !== null) ? 'coordinates' : 'none';
 
     // Address text / Pincode geocoding
     const rawAddress = req.body?.shippingAddress || req.body?.address || req.query?.shippingAddress || req.query?.address || '';
@@ -65,27 +80,47 @@ const getAvailableStoresHandler = async (req, res, next) => {
       : (rawAddress && typeof rawAddress === 'object'
           ? `${rawAddress.line1 || ''} ${rawAddress.line2 || ''} ${rawAddress.city || ''} ${rawAddress.pincode || ''}`.trim()
           : '');
+    const cityHint = (req.body?.city || req.body?.address?.city || req.query?.city || (rawAddress && typeof rawAddress === 'object' ? rawAddress.city : '') || '').toString().trim();
     const pincodeMatch = addressHint.match(/\b\d{6}\b/);
     const rawPincode = (req.body?.pincode || req.body?.address?.pincode || req.query?.pincode || (pincodeMatch ? pincodeMatch[0] : '')).toString().trim();
     const pincodeHint = rawPincode.replace(/\D/g, '');
 
     // Force geocoding if coords are missing OR if an explicit non-Ranchi pincode is selected (e.g. Pune 411038 vs Ranchi 834xxx)
     const isExplicitNonRanchiPincode = pincodeHint && pincodeHint.length === 6 && !pincodeHint.startsWith('834');
-    const shouldGeocode = (customerLat === null || customerLng === null || isNaN(customerLat) || isNaN(customerLng) || isExplicitNonRanchiPincode) && (pincodeHint || addressHint);
+    const shouldGeocode = (customerLat === null || customerLng === null || isExplicitNonRanchiPincode) && (pincodeHint || addressHint);
 
     if (shouldGeocode) {
       try {
         const { geocodePincodeOrAddress } = require('../services/googleMapsService');
-        const geo = await geocodePincodeOrAddress({ pincode: pincodeHint, address: addressHint });
+        const geo = await geocodePincodeOrAddress({ pincode: pincodeHint, address: addressHint, city: cityHint });
         if (geo && geo.latitude && geo.longitude) {
           customerLat = geo.latitude;
           customerLng = geo.longitude;
+          locationPrecision = geo.precision || (geo.isApproximate ? 'approximate' : 'exact');
+          isApproximateLocation = Boolean(geo.isApproximate);
+          locationSource = geo.locationSource || geo.provider || 'geocode';
+        } else {
+          // Never leave mismatched Ranchi coordinates behind when an explicit non-Ranchi pincode failed geocoding
+          if (isExplicitNonRanchiPincode) {
+            customerLat = null;
+            customerLng = null;
+          }
+          locationPrecision = 'failed';
+          isApproximateLocation = true;
+          locationSource = 'failed';
         }
-      } catch (_) {}
+      } catch (_) {
+        if (isExplicitNonRanchiPincode) {
+          customerLat = null;
+          customerLng = null;
+        }
+        locationPrecision = 'failed';
+        isApproximateLocation = true;
+        locationSource = 'failed';
+      }
     }
 
     const hasValidCoords = customerLat !== null && customerLng !== null && !isNaN(customerLat) && !isNaN(customerLng);
-    const isRanchiAddress = (pincodeHint && pincodeHint.startsWith('834')) || /ranchi/i.test(addressHint);
     const isExplicitNonRanchi = (pincodeHint && pincodeHint.length === 6 && !pincodeHint.startsWith('834')) || /(pune|mumbai|delhi|bangalore|bengaluru|kolkata|hyderabad|chennai|ahmedabad|patna|jaipur)/i.test(addressHint);
 
     const activeStores = await getActiveStores();
@@ -106,22 +141,31 @@ const getAvailableStoresHandler = async (req, res, next) => {
       const maxDeliveryRadius = typeof store.deliveryRadiusKm === 'number' ? store.deliveryRadiusKm : 10;
 
       let distKm = calculatedDist;
-      let isWithinRadius = true;
+      let isWithinRadius = false;
+      let requiresLocationConfirmation = false;
+      let storeLocationStatus = 'unverified';
 
-      if (type === 'delivery') {
-        if (hasValidCoords && calculatedDist !== null) {
+      if (type === 'pickup') {
+        isWithinRadius = true;
+        storeLocationStatus = hasValidCoords ? (isApproximateLocation ? 'approximate' : 'verified') : 'pickup';
+      } else if (type === 'delivery') {
+        if (!hasValidCoords || calculatedDist === null) {
+          // Fail-closed: never auto-approve delivery when coordinates are missing/un-geocodable
+          distKm = null;
+          isWithinRadius = false;
+          requiresLocationConfirmation = true;
+          storeLocationStatus = 'unverified';
+        } else if (isApproximateLocation) {
+          // Fail-closed: approximate pincode/locality coordinates cannot silently approve delivery
+          distKm = calculatedDist;
+          isWithinRadius = false;
+          requiresLocationConfirmation = true;
+          storeLocationStatus = 'approximate';
+        } else {
           distKm = calculatedDist;
           isWithinRadius = calculatedDist <= maxDeliveryRadius;
-        } else if (isExplicitNonRanchi) {
-          distKm = calculatedDist || 1300;
-          isWithinRadius = false;
-        } else if (isRanchiAddress) {
-          // Ranchi address is guaranteed within delivery range
-          distKm = calculatedDist || 1.5;
-          isWithinRadius = true;
-        } else {
-          distKm = null;
-          isWithinRadius = true;
+          requiresLocationConfirmation = false;
+          storeLocationStatus = 'verified';
         }
       }
 
@@ -192,11 +236,21 @@ const getAvailableStoresHandler = async (req, res, next) => {
         distance: typeof distKm === 'number' ? `${distKm.toFixed(1)} km away` : null,
         isWithinRadius,
         isDeliverable,
+        requiresLocationConfirmation,
+        locationPrecision: !hasValidCoords ? 'failed' : locationPrecision,
+        isApproximateLocation: !hasValidCoords ? true : isApproximateLocation,
+        locationStatus: storeLocationStatus,
         isInventoryAvailable: isAvailable,
         isAvailable: isStoreFullyEligible,
         outOfStockItems,
         outOfStockProductIds,
-        stockStatus: !isAvailable ? 'Out of Stock' : (hasValidCoords && !isWithinRadius ? 'Out of Delivery Range' : 'In Stock'),
+        stockStatus: !isAvailable
+          ? 'Out of Stock'
+          : (type === 'delivery' && hasValidCoords && calculatedDist !== null && calculatedDist > maxDeliveryRadius
+              ? 'Out of Delivery Range'
+              : (type === 'delivery' && requiresLocationConfirmation
+                  ? 'Location Confirmation Required'
+                  : (hasValidCoords && !isWithinRadius ? 'Out of Delivery Range' : 'In Stock'))),
         todaySpecialSchedule: todaySchedule,
         specialSchedules: store.specialSchedules || {},
       });
@@ -232,9 +286,23 @@ const getAvailableStoresHandler = async (req, res, next) => {
       isEarlyMorningBefore8AM: istDate.getUTCHours() < 8,
     };
 
+    const locationVerification = {
+      status: !hasValidCoords ? 'unverified' : (isApproximateLocation ? 'approximate' : 'verified'),
+      precision: !hasValidCoords ? 'failed' : locationPrecision,
+      isApproximate: !hasValidCoords ? true : isApproximateLocation,
+      requiresConfirmation: type === 'delivery' && (!hasValidCoords || isApproximateLocation),
+      source: locationSource,
+      message: !hasValidCoords
+        ? 'Please confirm your exact delivery address or detect your GPS location to verify delivery eligibility.'
+        : (isApproximateLocation
+            ? 'Only an approximate pincode or area center was found. Please enter a complete street address or use GPS detection to confirm delivery.'
+            : null),
+    };
+
     return res.status(200).json({
       success: true,
       serverTimeIST,
+      locationVerification,
       count: evaluatedStores.length,
       eligibleCount: eligibleStores.length,
       stores: evaluatedStores,

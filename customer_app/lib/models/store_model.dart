@@ -16,6 +16,10 @@ class StoreModel {
   final double? deliveryRadiusKm;
   final bool isWithinRadius;
   final bool isDeliverable;
+  final bool requiresLocationConfirmation;
+  final String? locationPrecision;
+  final bool isApproximateLocation;
+  final String? locationStatus;
   final bool isOpen;
   final String? emergencyNotice;
   final Map<String, dynamic>? todaySpecialSchedule;
@@ -45,6 +49,10 @@ class StoreModel {
     this.deliveryRadiusKm = 10.0,
     this.isWithinRadius = true,
     this.isDeliverable = true,
+    this.requiresLocationConfirmation = false,
+    this.locationPrecision,
+    this.isApproximateLocation = false,
+    this.locationStatus,
     this.isOpen = true,
     this.emergencyNotice,
     this.todaySpecialSchedule,
@@ -110,9 +118,13 @@ class StoreModel {
         : <String>[];
     final radius = json['deliveryRadiusKm'] != null ? (json['deliveryRadiusKm'] as num).toDouble() : 10.0;
     final distKm = json['distanceKm'] != null ? (json['distanceKm'] as num).toDouble() : null;
+    final requiresConfirmation = json['requiresLocationConfirmation'] == true;
+    final locPrecision = json['locationPrecision']?.toString();
+    final isApproxLoc = json['isApproximateLocation'] == true;
+    final locStatus = json['locationStatus']?.toString();
     final withinRadius = json['isWithinRadius'] != null
         ? (json['isWithinRadius'] == true)
-        : (distKm != null ? (distKm <= radius) : true);
+        : (distKm != null && !requiresConfirmation ? (distKm <= radius) : false);
     final deliverable = json['isDeliverable'] == null ? withinRadius : (json['isDeliverable'] == true);
 
     final isOpenVal = json['isOpen'] == null ? true : (json['isOpen'] == true);
@@ -148,6 +160,10 @@ class StoreModel {
       deliveryRadiusKm: radius,
       isWithinRadius: withinRadius,
       isDeliverable: deliverable,
+      requiresLocationConfirmation: requiresConfirmation,
+      locationPrecision: locPrecision,
+      isApproximateLocation: isApproxLoc,
+      locationStatus: locStatus,
       isOpen: isOpenVal,
       emergencyNotice: emergencyNoticeVal,
       todaySpecialSchedule: todaySchedule,
