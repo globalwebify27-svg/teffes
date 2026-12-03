@@ -85,8 +85,8 @@ const getAvailableStoresHandler = async (req, res, next) => {
     const rawPincode = (req.body?.pincode || req.body?.address?.pincode || req.query?.pincode || (pincodeMatch ? pincodeMatch[0] : '')).toString().trim();
     const pincodeHint = rawPincode.replace(/\D/g, '');
 
-    // Geocode from address/pincode whenever exact customer coordinates were not provided
-    const shouldGeocode = (customerLat === null || customerLng === null) && Boolean(pincodeHint || addressHint);
+    // Geocode from address/pincode whenever exact customer coordinates were not provided (or prior save was marked approximate)
+    const shouldGeocode = ((customerLat === null || customerLng === null) || clientMarkedApproximate) && Boolean(pincodeHint || addressHint);
 
     if (shouldGeocode) {
       try {
