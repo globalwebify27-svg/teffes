@@ -205,14 +205,18 @@ export default function LocationModal() {
                 Saved Addresses
               </h4>
               <div className="space-y-2">
-                {savedAddresses.map((addr) => {
+                {savedAddresses.map((rawAddr) => {
+                  const line1 = String(rawAddr.line1 || (rawAddr as any).street || (rawAddr as any).address || "").trim();
+                  const line2 = String(rawAddr.line2 || (rawAddr as any).landmark || "").trim();
+                  const tag = String(rawAddr.tag || "Home").trim() || "Home";
+                  const addr = { ...rawAddr, line1, line2, tag };
                   const isSelected =
                     Boolean(currentLocation.addressId) &&
                     (currentLocation.addressId === (addr._id || addr.id) ||
-                      currentLocation.fullAddress.includes(addr.line1));
+                      (line1 ? currentLocation.fullAddress.includes(line1) : false));
                   return (
                     <div
-                      key={addr._id || addr.id || addr.line1}
+                      key={addr._id || addr.id || line1}
                       onClick={() => selectSavedAddress(addr)}
                       className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex items-center justify-between ${
                         isSelected
@@ -222,11 +226,11 @@ export default function LocationModal() {
                     >
                       <div className="flex items-start gap-3">
                         <span className="material-symbols-outlined text-[20px] text-gray-500 mt-0.5">
-                          {addr.tag?.toLowerCase() === "work" ? "business" : "home"}
+                          {tag.toLowerCase() === "work" ? "business" : "home"}
                         </span>
                         <div>
                           <div className="flex items-center gap-2">
-                            <span className="text-xs font-bold text-gray-900">{addr.tag}</span>
+                            <span className="text-xs font-bold text-gray-900">{tag}</span>
                             {addr.isDefault && (
                               <span className="text-[9.5px] font-bold text-gray-500 bg-gray-100 px-1.5 py-0.2 rounded">
                                 Default
@@ -234,7 +238,7 @@ export default function LocationModal() {
                             )}
                           </div>
                           <p className="text-xs text-slate-body mt-0.5">
-                            {addr.line1}, {addr.line2 ? addr.line2 + ", " : ""}{addr.city} - {addr.pincode}
+                            {line1}{line2 ? `, ${line2}` : ""}, {addr.city} - {addr.pincode}
                           </p>
                         </div>
                       </div>

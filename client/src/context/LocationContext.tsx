@@ -136,6 +136,24 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
     }
   }, [updateCurrentLocation]);
 
+  const normalizeUserAddress = (a: any): UserAddress => {
+    const line1 = String(a?.line1 || a?.street || a?.address || "").trim();
+    const line2 = String(a?.line2 || a?.landmark || "").trim();
+    const tag = String(a?.tag || "Home").trim() || "Home";
+    const city = String(a?.city || "").trim();
+    const pincode = String(a?.pincode || "").trim();
+    return {
+      ...a,
+      _id: a?._id || a?.id,
+      id: a?.id || a?._id,
+      tag,
+      line1,
+      line2: line2 || undefined,
+      city,
+      pincode,
+    };
+  };
+
   // Fetch saved addresses from backend if user is authenticated
   const refreshSavedAddresses = useCallback(async (explicitAddresses?: UserAddress[]) => {
     if (!isAuthenticated()) return;
@@ -148,6 +166,7 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
         }
       }
       if (Array.isArray(addrs)) {
+        addrs = addrs.map(normalizeUserAddress);
         setSavedAddresses(addrs);
 
         const cur = currentLocationRef.current;
@@ -242,11 +261,11 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
 
       if (isCurrentDeleted) {
         if (remaining.length > 0) {
-          const fallback = remaining.find((a) => a.isDefault) || remaining[0];
+          const fallback = normalizeUserAddress(remaining.find((a) => a.isDefault) || remaining[0]);
           const newLoc: CurrentLocation = {
             label: fallback.tag || "Home",
-            shortAddress: `${fallback.line1.slice(0, 24)}, ${fallback.city}`,
-            fullAddress: `${fallback.line1}, ${fallback.line2 ? fallback.line2 + ", " : ""}${fallback.city} ${fallback.pincode}`,
+            shortAddress: `${(fallback.line1 || "").slice(0, 24)}, ${fallback.city}`,
+            fullAddress: `${fallback.line1 || ""}, ${fallback.line2 ? fallback.line2 + ", " : ""}${fallback.city} ${fallback.pincode}`,
             addressId: fallback._id || fallback.id,
             lat: fallback.lat ?? fallback.latitude ?? undefined,
             lng: fallback.lng ?? fallback.longitude ?? undefined,
@@ -394,11 +413,13 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
-  const selectSavedAddress = (addr: UserAddress) => {
+  const selectSavedAddress = (rawAddr: UserAddress) => {
+    const addr = normalizeUserAddress(rawAddr);
+    const line1Safe = addr.line1 || "";
     const newLoc: CurrentLocation = {
       label: addr.tag || "Saved Address",
-      shortAddress: `${addr.line1.slice(0, 24)}, ${addr.city}`,
-      fullAddress: `${addr.line1}, ${addr.line2 ? addr.line2 + ", " : ""}${addr.city} ${addr.pincode}`,
+      shortAddress: `${line1Safe.slice(0, 24)}, ${addr.city}`,
+      fullAddress: `${line1Safe}, ${addr.line2 ? addr.line2 + ", " : ""}${addr.city} ${addr.pincode}`,
       addressId: addr._id || addr.id,
       lat: addr.lat ?? addr.latitude ?? undefined,
       lng: addr.lng ?? addr.longitude ?? undefined,

@@ -278,8 +278,11 @@ const createOrder = async (req, res, next) => {
           locationPrecision = savedPrecision || 'exact';
           isApproximateLocation = false;
         } else {
-          // Server-side resolve from the saved address record itself
-          const savedStreet = [authoritativeSavedAddress.line1, authoritativeSavedAddress.line2]
+          // Server-side resolve from the saved address record itself (supporting legacy street/address fields)
+          const savedStreet = [
+            authoritativeSavedAddress.line1 || authoritativeSavedAddress.street || authoritativeSavedAddress.address,
+            authoritativeSavedAddress.line2 || authoritativeSavedAddress.landmark,
+          ]
             .map((s) => String(s || '').trim())
             .filter(Boolean)
             .join(', ');
@@ -299,7 +302,7 @@ const createOrder = async (req, res, next) => {
                 locationPrecision = geo.precision || (geo.isApproximate ? 'approximate' : 'exact');
                 isApproximateLocation = Boolean(geo.isApproximate);
 
-                if (custLat !== null && custLng !== null && !isApproximateLocation && (savedLat === null || savedLng === null)) {
+                if (custLat !== null && custLng !== null && !isApproximateLocation && (savedLat === null || savedLng === null || savedIsApprox)) {
                   const updatedAddresses = [...userAddresses];
                   updatedAddresses[matchedAddrIdx] = {
                     ...authoritativeSavedAddress,

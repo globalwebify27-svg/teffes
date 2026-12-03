@@ -124,6 +124,9 @@ const getAvailableStoresHandler = async (req, res, next) => {
       if (store.location && Array.isArray(store.location.coordinates) && store.location.coordinates.length >= 2) {
         storeLng = store.location.coordinates[0];
         storeLat = store.location.coordinates[1];
+      } else if (store.lat && store.lng) {
+        storeLat = Number(store.lat);
+        storeLng = Number(store.lng);
       }
 
       const calculatedDist = hasValidCoords ? calculateDistanceKm(customerLat, customerLng, storeLat, storeLng) : null;

@@ -38,14 +38,17 @@ class AddressModel {
   }
 
   factory AddressModel.fromJson(Map<String, dynamic> json) {
+    final resolvedLine1 = (json['line1'] ?? json['street'] ?? json['address'] ?? '').toString().trim();
+    final resolvedLine2Raw = (json['line2'] ?? json['landmark'])?.toString().trim();
+    final resolvedTag = (json['tag'] ?? 'Home').toString().trim();
     return AddressModel(
-      id: json['_id'] ?? json['id'] ?? '',
-      tag: json['tag'] ?? 'Home',
-      line1: json['line1'] ?? '',
-      line2: json['line2'],
-      city: json['city'] ?? 'Ranchi',
-      pincode: json['pincode'] ?? '834001',
-      landmark: json['landmark'],
+      id: (json['_id'] ?? json['id'] ?? '').toString(),
+      tag: resolvedTag.isNotEmpty ? resolvedTag : 'Home',
+      line1: resolvedLine1,
+      line2: (resolvedLine2Raw != null && resolvedLine2Raw.isNotEmpty) ? resolvedLine2Raw : null,
+      city: (json['city'] ?? 'Ranchi').toString().trim(),
+      pincode: (json['pincode'] ?? '834001').toString().trim(),
+      landmark: json['landmark']?.toString(),
       latitude: (json['latitude'] as num?)?.toDouble() ?? (json['lat'] as num?)?.toDouble(),
       longitude: (json['longitude'] as num?)?.toDouble() ?? (json['lng'] as num?)?.toDouble(),
       locationPrecision: json['locationPrecision']?.toString(),

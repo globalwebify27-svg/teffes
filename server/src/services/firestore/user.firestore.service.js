@@ -27,12 +27,41 @@ const normalizePhone = (rawPhone) => {
   return clean;
 };
 
+const normalizeAddressRecord = (a) => {
+  if (!a || typeof a !== 'object') return a;
+  const line1 = String(a.line1 || a.street || a.address || '').trim();
+  const line2 = String(a.line2 || a.landmark || '').trim();
+  const tag = String(a.tag || 'Home').trim() || 'Home';
+  const city = String(a.city || '').trim();
+  const pincode = String(a.pincode || '').trim();
+  const idVal = a._id || a.id || '';
+  return {
+    ...a,
+    _id: idVal,
+    id: a.id || idVal,
+    tag,
+    line1,
+    ...(line2 ? { line2 } : {}),
+    city,
+    pincode,
+  };
+};
+
+const normalizeUserRecord = (user) => {
+  if (!user || typeof user !== 'object') return user;
+  if (!Array.isArray(user.addresses)) return user;
+  return {
+    ...user,
+    addresses: user.addresses.map(normalizeAddressRecord),
+  };
+};
+
 /**
  * Retrieve user by document ID.
  */
 const getUserById = async (userId) => {
   if (!userId || typeof userId !== 'string') return null;
-  return getDoc(COLLECTION, userId.trim());
+  return normalizeUserRecord(await getDoc(COLLECTION, userId.trim()));
 };
 
 /**
@@ -42,9 +71,9 @@ const getUserByFirebaseUid = async (firebaseUid) => {
   if (!firebaseUid || typeof firebaseUid !== 'string') return null;
   const cleanUid = firebaseUid.trim();
   const direct = await getDoc(COLLECTION, cleanUid);
-  if (direct) return direct;
+  if (direct) return normalizeUserRecord(direct);
   const users = await queryDocs(COLLECTION, (ref) => ref.where('firebaseUid', '==', cleanUid).limit(1));
-  return users[0] || null;
+  return normalizeUserRecord(users[0] || null);
 };
 
 /**
@@ -54,7 +83,7 @@ const getUserByEmail = async (email) => {
   if (!email || typeof email !== 'string') return null;
   const clean = email.trim().toLowerCase();
   const users = await queryDocs(COLLECTION, (ref) => ref.where('email', '==', clean).limit(1));
-  return users[0] || null;
+  return normalizeUserRecord(users[0] || null);
 };
 
 /**
@@ -64,7 +93,7 @@ const getUserByPhone = async (phone) => {
   const clean = normalizePhone(phone);
   if (!clean) return null;
   const users = await queryDocs(COLLECTION, (ref) => ref.where('phone', '==', clean).limit(1));
-  return users[0] || null;
+  return normalizeUserRecord(users[0] || null);
 };
 
 /**
@@ -116,13 +145,13 @@ const findOrCreateFirebaseCustomer = async ({
 
       transaction.update(userRef, updates);
 
-      return {
+      return normalizeUserRecord({
         _id: cleanUid,
         id: cleanUid,
         ...existingData,
         ...updates,
         isNewUser: false,
-      };
+      });
     }
 
     // Check if user exists under phone number to link accounts safely
@@ -149,13 +178,13 @@ const findOrCreateFirebaseCustomer = async ({
       };
       transaction.update(existingByPhoneDoc.ref, updates);
 
-      return {
+      return normalizeUserRecord({
         _id: existingByPhoneDoc.id,
         id: existingByPhoneDoc.id,
         ...existingData,
         ...updates,
         isNewUser: false,
-      };
+      });
     }
 
     // Create fresh customer document
@@ -293,7 +322,7 @@ const updateUserProfile = async (userId, updates = {}, requestingUser = null) =>
 const getAddresses = async (userId) => {
   const user = await getUserById(userId);
   const addresses = Array.isArray(user?.addresses) ? user.addresses : [];
-  return addresses.map((a) => ({ ...a, _id: a._id || a.id, id: a.id || a._id }));
+  return addresses.map(normalizeAddressRecord);
 };
 
 const toValidCoord = (val) => {
@@ -349,8 +378,8 @@ const resolveAddressCoordinates = async (addressData = {}, existingAddress = nul
     };
   }
 
-  const effectiveLine1 = (addressData.line1 !== undefined ? addressData.line1 : existingAddress?.line1) || '';
-  const effectiveLine2 = (addressData.line2 !== undefined ? addressData.line2 : existingAddress?.line2) || '';
+  const effectiveLine1 = (addressData.line1 !== undefined ? addressData.line1 : (addressData.street !== undefined ? addressData.street : (existingAddress?.line1 || existingAddress?.street))) || '';
+  const effectiveLine2 = (addressData.line2 !== undefined ? addressData.line2 : (addressData.landmark !== undefined ? addressData.landmark : (existingAddress?.line2 || existingAddress?.landmark))) || '';
   const effectiveCity = (addressData.city !== undefined ? addressData.city : existingAddress?.city) || '';
   const effectivePincode = (addressData.pincode !== undefined ? addressData.pincode : existingAddress?.pincode) || '';
   const streetText = [effectiveLine1, effectiveLine2].map((s) => String(s || '').trim()).filter(Boolean).join(', ');

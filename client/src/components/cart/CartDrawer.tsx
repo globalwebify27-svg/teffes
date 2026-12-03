@@ -310,8 +310,8 @@ export default function CartDrawer() {
       }
 
       const fullAddressStr = [
-        activeAddr?.line1,
-        activeAddr?.line2,
+        activeAddr?.line1 || (activeAddr as any)?.street || (activeAddr as any)?.address,
+        activeAddr?.line2 || (activeAddr as any)?.landmark,
         activeAddr?.city,
         activeAddr?.pincode,
       ].filter(Boolean).join(", ");
@@ -368,6 +368,34 @@ export default function CartDrawer() {
 
       if (res.data.locationVerification) {
         setLocationVerification(res.data.locationVerification);
+        if (
+          res.data.locationVerification.status === "verified" &&
+          !isLiveGps &&
+          activeAddr &&
+          (activeAddr._id || activeAddr.id) &&
+          hasValidCoord(res.data.locationVerification.resolvedLat) &&
+          hasValidCoord(res.data.locationVerification.resolvedLng) &&
+          (activeAddr.isApproximate === true || !hasValidCoord(activeAddr.lat ?? activeAddr.latitude))
+        ) {
+          const verifiedId = activeAddr._id || activeAddr.id;
+          const rLat = res.data.locationVerification.resolvedLat as number;
+          const rLng = res.data.locationVerification.resolvedLng as number;
+          setAddresses((prev) =>
+            prev.map((a) =>
+              (a._id || a.id) === verifiedId
+                ? {
+                    ...a,
+                    lat: rLat,
+                    lng: rLng,
+                    latitude: rLat,
+                    longitude: rLng,
+                    locationPrecision: res.data.locationVerification?.precision || "exact",
+                    isApproximate: false,
+                  }
+                : a
+            )
+          );
+        }
       }
 
       if (res.data.success && Array.isArray(res.data.stores)) {
@@ -839,7 +867,16 @@ export default function CartDrawer() {
     try {
       const res = await api.get<{ success: boolean; addresses: Address[] }>("/user/addresses");
       if (res.data.success && Array.isArray(res.data.addresses)) {
-        const fetchedAddrs = res.data.addresses;
+        const fetchedAddrs = res.data.addresses.map((a: any) => ({
+          ...a,
+          _id: a._id || a.id,
+          id: a.id || a._id,
+          tag: String(a.tag || "Home").trim() || "Home",
+          line1: String(a.line1 || a.street || a.address || "").trim(),
+          line2: String(a.line2 || a.landmark || "").trim() || undefined,
+          city: String(a.city || "").trim(),
+          pincode: String(a.pincode || "").trim(),
+        }));
         setAddresses(fetchedAddrs);
         setAddressesLoaded(true);
 
@@ -1444,9 +1481,9 @@ export default function CartDrawer() {
                             </button>
                           </div>
                           <p className="font-label-md text-on-surface font-semibold text-[13px] leading-tight mt-0.5 truncate">
-                            {activeAddress.line1.includes(activeAddress.city)
-                              ? activeAddress.line1
-                              : `${activeAddress.line1}${activeAddress.line2 ? `, ${activeAddress.line2}` : ""}, ${activeAddress.city}`}
+                            {(activeAddress.line1 || "").includes(activeAddress.city || "")
+                              ? (activeAddress.line1 || "")
+                              : `${activeAddress.line1 || ""}${activeAddress.line2 ? `, ${activeAddress.line2}` : ""}, ${activeAddress.city || ""}`}
                           </p>
                           <p className="font-body-sm text-slate-body text-[11px] leading-tight mt-0.5 truncate">
                             {activeAddress.pincode ? `Pincode: ${activeAddress.pincode} • ${storeDeliveryRadiusKm}km Delivery Radius` : `${storeDeliveryRadiusKm}km Delivery Radius`}
