@@ -37,12 +37,13 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> with SingleTi
   double? _riderLng;
   int? _liveEtaMinutes;
   double? _liveRoadDistanceKm;
+  List<LatLng>? _livePolylinePoints;
   bool _socketConnected = false;
   Timer? _fallbackPollingTimer;
 
-  // Default coordinate constants (Ranchi)
-  static const double _defaultStoreLat = 23.3685;
-  static const double _defaultStoreLng = 85.3240;
+  // Default coordinate constants (Teffes Harmu Rd / Kishore Ganj Hub, Ranchi)
+  static const double _defaultStoreLat = 23.371071;
+  static const double _defaultStoreLng = 85.3124648;
   static const double _defaultCustLat = 23.3441;
   static const double _defaultCustLng = 85.3096;
 
@@ -112,6 +113,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> with SingleTi
               _riderLng = null;
               _liveEtaMinutes = null;
               _liveRoadDistanceKm = null;
+              _livePolylinePoints = null;
             }
           });
         }
@@ -481,11 +483,13 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> with SingleTi
     final riderLat = _riderLat ?? order.rider?.lat;
     final riderLng = _riderLng ?? order.rider?.lng;
 
-    final points = <LatLng>[
-      LatLng(storeLat, storeLng),
-      if (riderLat != null && riderLng != null) LatLng(riderLat, riderLng),
-      LatLng(custLat, custLng),
-    ];
+    final points = (_livePolylinePoints != null && _livePolylinePoints!.length >= 2)
+        ? _livePolylinePoints!
+        : <LatLng>[
+            LatLng(storeLat, storeLng),
+            if (riderLat != null && riderLng != null) LatLng(riderLat, riderLng),
+            LatLng(custLat, custLng),
+          ];
 
     polylines.add(
       Polyline(
@@ -628,14 +632,61 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> with SingleTi
     }
   }
 
+  List<LatLng> _decodePolyline(String encoded) {
+    final List<LatLng> poly = [];
+    int index = 0;
+    final int len = encoded.length;
+    int lat = 0;
+    int lng = 0;
+    while (index < len) {
+      int b;
+      int shift = 0;
+      int result = 0;
+      do {
+        b = encoded.codeUnitAt(index++) - 63;
+        result |= (b & 0x1f) << shift;
+        shift += 5;
+      } while (b >= 0x20 && index < len);
+      final int dlat = ((result & 1) != 0 ? ~(result >> 1) : (result >> 1));
+      lat += dlat;
+
+      shift = 0;
+      result = 0;
+      if (index < len) {
+        do {
+          b = encoded.codeUnitAt(index++) - 63;
+          result |= (b & 0x1f) << shift;
+          shift += 5;
+        } while (b >= 0x20 && index < len);
+      }
+      final int dlng = ((result & 1) != 0 ? ~(result >> 1) : (result >> 1));
+      lng += dlng;
+
+      poly.add(LatLng(lat / 1E5, lng / 1E5));
+    }
+    return poly;
+  }
+
   void _handleRiderLocationPayload(dynamic data) {
     if (data == null || !mounted) return;
     try {
       final map = data is Map ? data : Map<String, dynamic>.from(data);
       final lat = (map['latitude'] ?? map['lat'] as num?)?.toDouble();
       final lng = (map['longitude'] ?? map['lng'] as num?)?.toDouble();
-      final eta = (map['etaMinutes'] as num?)?.toInt();
+      int? eta = (map['etaMinutes'] as num?)?.toInt();
+      if (eta == null && map['eta'] is String) {
+        final m = RegExp(r'\d+').firstMatch(map['eta'] as String);
+        if (m != null) eta = int.tryParse(m.group(0)!);
+      }
       final dist = (map['roadDistanceKm'] as num?)?.toDouble();
+      final encodedPoly = map['polyline']?.toString() ?? '';
+      List<LatLng>? decodedPoly;
+      if (encodedPoly.isNotEmpty) {
+        try {
+          final pts = _decodePolyline(encodedPoly);
+          if (pts.length >= 2) decodedPoly = pts;
+        } catch (_) {}
+      }
 
       setState(() {
         if (lat != null && lng != null) {
@@ -644,6 +695,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> with SingleTi
         }
         if (eta != null) _liveEtaMinutes = eta;
         if (dist != null) _liveRoadDistanceKm = dist;
+        if (decodedPoly != null) _livePolylinePoints = decodedPoly;
       });
 
       if (_mapController != null && lat != null && lng != null) {

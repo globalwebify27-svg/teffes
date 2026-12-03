@@ -333,6 +333,17 @@ const emitReturnCreated = (returnRequest, order = {}) => {
   io.emit('returns:refreshed', payload);
 };
 
+const emitStoreRiderLocation = (storeId, payload) => {
+  if (!io || !storeId || !payload) return;
+  io.to(`store:${storeId}`).emit('store:rider:location_changed', payload);
+  if (storeId === 'S004') {
+    io.to('store:S002').emit('store:rider:location_changed', payload);
+  } else if (storeId === 'S002') {
+    io.to('store:S004').emit('store:rider:location_changed', payload);
+  }
+  io.to('role:superadmin').emit('store:rider:location_changed', payload);
+};
+
 module.exports = {
   initSocket,
   getIO,
@@ -341,4 +352,5 @@ module.exports = {
   emitWalletUpdate,
   emitInventoryUpdate,
   emitReturnCreated,
+  emitStoreRiderLocation,
 };

@@ -2100,6 +2100,7 @@ const getRiders = async (req, res, next) => {
 
         const copy = { ...r, activeOrdersCount: riderActiveCount };
         delete copy.password;
+        delete copy.locationHistory;
 
         try {
           if (isOnDelivery && r.riderStatus !== 'On Delivery') {
@@ -2128,6 +2129,166 @@ const getRiders = async (req, res, next) => {
     );
 
     res.status(200).json({ success: true, count: updatedRiders.length, riders: updatedRiders });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * GET /api/store-admin/riders/:id/tracking
+ * Full route trail from shop + all customer doorsteps visited/assigned today for a rider
+ */
+const getRiderTracking = async (req, res, next) => {
+  try {
+    const storeId = getEffectiveStoreId(req);
+    const { id } = req.params;
+    const riderKey = decodeURIComponent(String(id || '')).trim();
+    if (!riderKey) {
+      return res.status(400).json({ success: false, message: 'Rider ID or name is required' });
+    }
+
+    let rider = await getDoc('users', riderKey);
+    if (!rider) {
+      let allRiders = await queryDocs('users', (ref) => ref.where('role', '==', 'rider'));
+      if (!allRiders || allRiders.length === 0) {
+        const allUsers = await queryDocs('users');
+        allRiders = allUsers.filter((u) => String(u.role || '').toLowerCase() === 'rider');
+      }
+      const keyPhone = riderKey.replace(/\D/g, '');
+      const keyLower = riderKey.toLowerCase();
+      rider =
+        allRiders.find(
+          (r) =>
+            String(r.id || r._id || '') === riderKey ||
+            (keyPhone && String(r.phone || '').replace(/\D/g, '') === keyPhone) ||
+            String(r.name || '').trim().toLowerCase() === keyLower
+        ) || null;
+    }
+
+    const effectiveStoreId =
+      rider?.storeId && rider.storeId !== 'all'
+        ? resolveStoreId(rider.storeId)
+        : !storeId || storeId === 'all'
+        ? 'S001'
+        : storeId;
+
+    const store = await getStoreById(effectiveStoreId);
+    const geoCoords = Array.isArray(store?.location?.coordinates) ? store.location.coordinates : null;
+    const storeLat = Number(store?.lat) || (geoCoords ? Number(geoCoords[1]) : 0) || 23.371071;
+    const storeLng = Number(store?.lng) || (geoCoords ? Number(geoCoords[0]) : 0) || 85.3124648;
+
+    const istNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+    const todayIst = istNow.toISOString().slice(0, 10);
+
+    const storeOrders = await getStoreOrders(effectiveStoreId);
+    const rId = rider ? String(rider.id || rider._id || '') : riderKey;
+    const rPhone = String(rider?.phone || '').replace(/\D/g, '');
+    const rName = String(rider?.name || riderKey).trim().toLowerCase();
+
+    const matchedOrders = (storeOrders || []).filter((o) => {
+      const oRiderId = o.rider?.riderId ? String(o.rider.riderId) : '';
+      const oRiderPhone = o.rider?.phone ? String(o.rider.phone).replace(/\D/g, '') : '';
+      const oRiderName = o.rider?.name ? String(o.rider.name).trim().toLowerCase() : '';
+      const belongsToRider =
+        (rId && oRiderId === rId) ||
+        (rPhone && oRiderPhone === rPhone) ||
+        (rName && oRiderName === rName);
+      if (!belongsToRider) return false;
+
+      if (['Pending', 'Cutting', 'Ready', 'Out for Delivery'].includes(o.status)) return true;
+      if (o.status === 'Delivered') {
+        const refDate = o.deliveredAt || o.updatedAt || o.createdAt;
+        if (!refDate) return false;
+        const istRef = new Date(new Date(refDate).getTime() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+        return istRef === todayIst;
+      }
+      return false;
+    });
+
+    matchedOrders.sort((a, b) => {
+      const aDone = a.status === 'Delivered' ? 0 : 1;
+      const bDone = b.status === 'Delivered' ? 0 : 1;
+      if (aDone !== bDone) return aDone - bDone;
+      const tA = new Date(a.deliveredAt || a.pickedUpAt || a.updatedAt || a.createdAt || 0).getTime();
+      const tB = new Date(b.deliveredAt || b.pickedUpAt || b.updatedAt || b.createdAt || 0).getTime();
+      return tA - tB;
+    });
+
+    const stops = matchedOrders.map((o, idx) => {
+      const lat = Number(o.customer?.lat ?? o.deliveryAddress?.lat) || null;
+      const lng = Number(o.customer?.lng ?? o.deliveryAddress?.lng) || null;
+      const addr =
+        typeof o.customer?.address === 'string'
+          ? o.customer.address
+          : o.deliveryAddress?.formattedAddress || o.shippingAddress?.formattedAddress || 'Customer Doorstep';
+      return {
+        sequence: idx + 1,
+        orderId: o.orderId || o.id,
+        id: o.id || o._id,
+        status: o.status,
+        customerName: o.customer?.name || 'Customer',
+        customerPhone: o.customer?.phone || o.receiverPhone || '',
+        address: addr,
+        lat,
+        lng,
+        etaStage: o.etaStage || null,
+        remainingTransitMinutes: o.remainingTransitMinutes ?? null,
+        pickedUpAt: o.pickedUpAt || null,
+        deliveredAt: o.deliveredAt || null,
+        updatedAt: o.updatedAt || null,
+        amount: o.amount ?? o.totalAmount ?? 0,
+        paymentMethod: o.paymentMethod || 'COD',
+      };
+    });
+
+    const trail =
+      rider && rider.locationHistoryDate === todayIst && Array.isArray(rider.locationHistory)
+        ? rider.locationHistory
+        : [];
+
+    const hasRiderPin = Boolean(rider?.lastLocation?.lat && rider?.lastLocation?.lng);
+    const hasLiveGps = hasRiderPin || trail.length > 0;
+    const lastLocation = hasRiderPin
+      ? rider.lastLocation
+      : trail.length > 0
+      ? {
+          lat: Number(trail[trail.length - 1].lat),
+          lng: Number(trail[trail.length - 1].lng),
+          updatedAt: trail[trail.length - 1].ts || null,
+          activeOrderId: trail[trail.length - 1].orderId || null,
+        }
+      : null;
+
+    res.status(200).json({
+      success: true,
+      hasLiveGps,
+      rider: rider
+        ? {
+            id: rId,
+            name: rider.name,
+            phone: rider.phone || '',
+            vehicleNumber: rider.vehicleNumber || '',
+            riderStatus: rider.riderStatus || 'Unknown',
+            lastLocation,
+          }
+        : {
+            id: riderKey,
+            name: riderKey,
+            phone: '',
+            vehicleNumber: '',
+            riderStatus: matchedOrders.some((o) => o.status === 'Out for Delivery') ? 'On Delivery' : 'Unknown',
+            lastLocation,
+          },
+      store: {
+        storeId: effectiveStoreId,
+        name: store?.name || "TeFFe's Store",
+        address: store?.address || 'Ranchi Hub',
+        lat: storeLat,
+        lng: storeLng,
+      },
+      trail,
+      stops,
+    });
   } catch (error) {
     next(error);
   }
@@ -2680,9 +2841,10 @@ const checkBatchFeasibility = async (req, res, next) => {
     }
 
     const store = await getStoreById(storeId);
+    const batchGeo = Array.isArray(store?.location?.coordinates) ? store.location.coordinates : null;
     const storeCoords = {
-      lat: store?.lat || 23.3441,
-      lng: store?.lng || 85.3096,
+      lat: store?.lat || (batchGeo ? Number(batchGeo[1]) : 0) || 23.371071,
+      lng: store?.lng || (batchGeo ? Number(batchGeo[0]) : 0) || 85.3124648,
     };
 
     const orders = [];
@@ -2908,6 +3070,7 @@ module.exports = {
   assignRiderToReturnRequest,
   verifyReturnOtp,
   getRiders,
+  getRiderTracking,
   assignRiderToOrder,
   getStoreStatus,
   updateStoreStatus,

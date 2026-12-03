@@ -354,11 +354,14 @@ const createOrder = async (req, res, next) => {
         });
       }
 
-      let storeLat = 23.3441;
-      let storeLng = 85.3096;
+      let storeLat = 23.371071;
+      let storeLng = 85.3124648;
       if (storeDoc?.location && Array.isArray(storeDoc.location.coordinates) && storeDoc.location.coordinates.length >= 2) {
         storeLng = storeDoc.location.coordinates[0];
         storeLat = storeDoc.location.coordinates[1];
+      } else if (storeDoc?.lat && storeDoc?.lng) {
+        storeLat = Number(storeDoc.lat);
+        storeLng = Number(storeDoc.lng);
       } else if (resolvedStoreId === 'S004') {
         storeLat = 23.332;
         storeLng = 85.321;
@@ -686,6 +689,8 @@ const createOrder = async (req, res, next) => {
       coupon: verifiedCouponSnapshot,
       storeId: resolvedStoreId,
       storeName: resolvedStoreName,
+      storeLat,
+      storeLng,
       isNextDayOrder: Boolean(isNextDayOrder),
       scheduledDeliveryDate,
       deliverySlot: resolvedDeliverySlot,

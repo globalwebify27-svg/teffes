@@ -5,6 +5,7 @@ import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_dimensions.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../providers/rider_auth_provider.dart';
+import '../../providers/rider_location_provider.dart';
 import '../../providers/rider_orders_provider.dart';
 import '../orders/hub_pickup_screen.dart';
 import '../orders/delivery_navigation_screen.dart';
@@ -328,8 +329,12 @@ class _RiderDashboardScreenState extends State<RiderDashboardScreen> {
                         value: isOnline,
                         activeColor: AppColors.dutyOnline,
                         onChanged: (val) async {
+                          final loc = context.read<RiderLocationProvider>();
+                          final gpsOk = await loc.verifyLiveLocationAccess();
+                          if (!gpsOk) return;
                           await auth.toggleDuty();
                           if (mounted) {
+                            loc.startTelemetryBroadcast(orders.activeOrder?.orderId, dutyOnline: auth.isDutyOnline);
                             orders.fetchDashboard();
                           }
                         },

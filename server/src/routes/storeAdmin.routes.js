@@ -20,6 +20,7 @@ const {
   assignRiderToReturnRequest,
   verifyReturnOtp,
   getRiders,
+  getRiderTracking,
   assignRiderToOrder,
   getStoreStatus,
   updateStoreStatus,
@@ -96,6 +97,7 @@ router.post('/returns/:id/verify-otp', verifyReturnOtp);
 
 // 7. Riders & Fleet Remittances
 router.get('/riders', getRiders);
+router.get('/riders/:id/tracking', getRiderTracking);
 router.get('/remittances', getStoreRemittances);
 router.post('/remittances/collect', collectRiderCash);
 router.patch('/remittances/:id/confirm', confirmRemittance);

@@ -80,7 +80,7 @@ const findNearestStore = async (latitude, longitude) => {
   let minDistance = Infinity;
 
   for (const store of activeStores) {
-    const coords = store.location?.coordinates || [85.3096, 23.3441];
+    const coords = store.location?.coordinates || [85.3124648, 23.371071];
     // MongoDB Store schema coordinates are [longitude, latitude]
     const storeLon = coords[0];
     const storeLat = coords[1];

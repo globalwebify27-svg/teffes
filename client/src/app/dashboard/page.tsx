@@ -1053,9 +1053,9 @@ export default function DashboardPage() {
       targetDeliveryTime: o.targetDeliveryTime,
       etaStage: o.etaStage,
       deliveryOtp: o.deliveryOtp || o.rawOrder?.deliveryOtp || null,
-      storeName: o.storeName || "TeFFe's — Doranda Hub",
-      storeLat: o.storeLat || 23.3441,
-      storeLng: o.storeLng || 85.3096,
+      storeName: o.storeName || "TeFFe's — Kishore Ganj",
+      storeLat: o.storeLat || 23.371071,
+      storeLng: o.storeLng || 85.3124648,
       customer: o.customer || o.rawOrder?.customer || null,
       customerLat: o.customer?.lat || o.rawOrder?.customer?.lat || 23.3512,
       customerLng: o.customer?.lng || o.rawOrder?.customer?.lng || 85.3154,
@@ -2375,9 +2375,9 @@ export default function DashboardPage() {
                   riderLat={liveRiderCoords?.lat || trackingOrder.rider?.lat || 23.3512}
                   riderLng={liveRiderCoords?.lng || trackingOrder.rider?.lng || 85.3154}
                   riderName={trackingOrder.rider?.name || "Delivery Partner"}
-                  storeName={trackingOrder.storeName || "TeFFe's — Doranda Hub"}
-                  storeLat={trackingOrder.storeLat || 23.3441}
-                  storeLng={trackingOrder.storeLng || 85.3096}
+                  storeName={trackingOrder.storeName || "TeFFe's — Kishore Ganj"}
+                  storeLat={trackingOrder.storeLat || 23.371071}
+                  storeLng={trackingOrder.storeLng || 85.3124648}
                   customerLat={trackingOrder.customerLat || trackingOrder.customer?.lat || 23.3512}
                   customerLng={trackingOrder.customerLng || trackingOrder.customer?.lng || 85.3154}
                   customerAddress={trackingOrder.customerAddress || trackingOrder.customer?.address || "Your Kitchen"}

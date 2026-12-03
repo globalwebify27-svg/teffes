@@ -5,6 +5,7 @@ import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_dimensions.dart';
 import '../../models/rider_order_model.dart';
 import '../../providers/rider_location_provider.dart';
+import '../auth/location_permission_screen.dart';
 import 'doorstep_delivery_screen.dart';
 import 'rider_order_details_screen.dart';
 
@@ -125,6 +126,9 @@ class DeliveryNavigationScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final locationProvider = context.watch<RiderLocationProvider>();
+    if (!locationProvider.isPermissionGranted) {
+      return const LocationPermissionScreen();
+    }
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<RiderLocationProvider>().startTelemetryBroadcast(order.orderId);

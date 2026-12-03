@@ -5,6 +5,7 @@ import '../../providers/rider_auth_provider.dart';
 import '../../providers/rider_orders_provider.dart';
 import '../../providers/rider_location_provider.dart';
 import '../../widgets/common/rider_bottom_nav_bar.dart';
+import 'auth/location_permission_screen.dart';
 import 'dashboard/rider_dashboard_screen.dart';
 import 'dashboard/new_order_alert_sheet.dart';
 import 'orders/rider_orders_history_screen.dart';
@@ -18,7 +19,7 @@ class MainShellScreen extends StatefulWidget {
   State<MainShellScreen> createState() => _MainShellScreenState();
 }
 
-class _MainShellScreenState extends State<MainShellScreen> {
+class _MainShellScreenState extends State<MainShellScreen> with WidgetsBindingObserver {
   int _currentIndex = 0;
   Timer? _assignmentPollTimer;
   String? _lastAlertOrderId;
@@ -33,7 +34,32 @@ class _MainShellScreenState extends State<MainShellScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncTelemetryAndGate());
     _startPolling();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      _syncTelemetryAndGate();
+    }
+  }
+
+  Future<void> _syncTelemetryAndGate() async {
+    if (!mounted) return;
+    final auth = context.read<RiderAuthProvider>();
+    final orders = context.read<RiderOrdersProvider>();
+    final loc = context.read<RiderLocationProvider>();
+
+    final gpsOk = await loc.verifyLiveLocationAccess();
+    if (!gpsOk || !mounted) return;
+
+    if (auth.isDutyOnline) {
+      loc.startTelemetryBroadcast(orders.activeOrder?.orderId, dutyOnline: true);
+    } else {
+      loc.stopTelemetryBroadcast();
+    }
   }
 
   void _startPolling() {
@@ -43,9 +69,12 @@ class _MainShellScreenState extends State<MainShellScreen> {
       final orders = context.read<RiderOrdersProvider>();
       final loc = context.read<RiderLocationProvider>();
 
+      final gpsOk = await loc.verifyLiveLocationAccess();
+      if (!gpsOk || !mounted) return;
+
       if (auth.isDutyOnline) {
+        loc.startTelemetryBroadcast(orders.activeOrder?.orderId, dutyOnline: true);
         if (orders.activeOrder == null) {
-          loc.stopTelemetryBroadcast();
           await orders.fetchDashboard();
           if (!mounted) return;
 
@@ -56,9 +85,6 @@ class _MainShellScreenState extends State<MainShellScreen> {
               NewOrderAlertSheet.show(context, first);
             }
           }
-        } else {
-          // If active order is in delivery, ensure live location is broadcasting
-          loc.startTelemetryBroadcast(orders.activeOrder!.orderId);
         }
       } else {
         loc.stopTelemetryBroadcast();
@@ -68,12 +94,18 @@ class _MainShellScreenState extends State<MainShellScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _assignmentPollTimer?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final location = context.watch<RiderLocationProvider>();
+    if (!location.isPermissionGranted) {
+      return const LocationPermissionScreen();
+    }
+
     return Scaffold(
       body: IndexedStack(
         index: _currentIndex,

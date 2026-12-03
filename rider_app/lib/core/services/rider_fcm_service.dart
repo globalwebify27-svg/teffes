@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import '../network/api_client.dart';
-import '../../screens/main_shell_screen.dart';
+import '../../main.dart';
 
 @pragma('vm:entry-point')
 Future<void> _riderFirebaseMessagingBackgroundHandler(RemoteMessage message) async {
@@ -208,13 +208,12 @@ class RiderFcmService {
     }
   }
 
-  /// Deep-link to assigned order when tapped
+  /// Deep-link through RiderRootGate so auth and live GPS checks are always enforced
   void _handleRiderNotificationTap(Map<String, dynamic> data) {
     if (_navigatorKey == null || _navigatorKey!.currentState == null) return;
 
-    // Navigate to MainShellScreen where active delivery order card is displayed & refreshed
     _navigatorKey!.currentState!.pushAndRemoveUntil(
-      MaterialPageRoute(builder: (_) => const MainShellScreen()),
+      MaterialPageRoute(builder: (_) => const RiderRootGate()),
       (route) => false,
     );
   }

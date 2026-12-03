@@ -170,8 +170,8 @@ const evaluateRouteFeasibility = async ({ storeId, storeCoords, orders }) => {
     };
   }
 
-  const hubLat = storeCoords?.lat || 23.3441;
-  const hubLng = storeCoords?.lng || 85.3096;
+  const hubLat = storeCoords?.lat || 23.371071;
+  const hubLng = storeCoords?.lng || 85.3124648;
 
   // Single order case
   if (orders.length === 1) {
@@ -430,9 +430,10 @@ const createDeliveryBatchTransactional = async ({ storeId, riderId, orderIds, ad
     const storeRef = db.collection(STORES_COLLECTION).doc(cleanStoreId);
     const storeSnap = await transaction.get(storeRef);
     const storeData = storeSnap.exists ? storeSnap.data() : {};
+    const geo = Array.isArray(storeData.location?.coordinates) ? storeData.location.coordinates : null;
     const storeCoords = {
-      lat: storeData.lat || 23.3441,
-      lng: storeData.lng || 85.3096,
+      lat: storeData.lat || (geo ? Number(geo[1]) : 0) || 23.371071,
+      lng: storeData.lng || (geo ? Number(geo[0]) : 0) || 85.3124648,
     };
 
     // 4. Read all new order docs upfront (resolving doc ID or orderId)

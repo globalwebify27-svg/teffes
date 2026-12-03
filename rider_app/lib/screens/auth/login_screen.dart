@@ -46,7 +46,9 @@ class _LoginScreenState extends State<LoginScreen> {
 
     if (success) {
       final locationProvider = context.read<RiderLocationProvider>();
-      if (!locationProvider.isPermissionGranted) {
+      final gpsReady = await locationProvider.verifyLiveLocationAccess();
+      if (!mounted) return;
+      if (!gpsReady) {
         Navigator.of(context).pushReplacement(
           MaterialPageRoute(builder: (_) => const LocationPermissionScreen()),
         );

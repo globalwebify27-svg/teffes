@@ -36,9 +36,88 @@ const {
 
 const notificationService = require('../services/notificationService');
 const whatsappService = require('../services/whatsappService');
-const { emitOrderStatusUpdate } = require('../socket');
+const { emitOrderStatusUpdate, emitStoreRiderLocation, getIO } = require('../socket');
 const { getRoadDistanceAndDuration } = require('../services/googleMapsService');
 const { calculateRoadDistanceKm, calculateTransitMinutes, getEtaDetails } = require('../utils/etaCalculator');
+
+const getTodayIstDateKey = () => new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+const quickDistanceKm = (lat1, lng1, lat2, lng2) => {
+  const toRad = (v) => (v * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+};
+
+const recordRiderTrailPoint = async (riderId, { lat, lng, orderId = null, event = 'ping', customerName = null, address = null, label = null }) => {
+  if (!riderId) return null;
+  const parsedLat = Number(lat);
+  const parsedLng = Number(lng);
+  if (!Number.isFinite(parsedLat) || !Number.isFinite(parsedLng) || parsedLat === 0 || parsedLng === 0) {
+    return null;
+  }
+
+  const rider = await getRiderDoc(riderId);
+  if (!rider) return null;
+
+  const targetDocId = rider.id || rider._id || String(riderId).trim();
+  const nowIso = new Date().toISOString();
+  const todayIst = getTodayIstDateKey();
+
+  const existingHistory =
+    rider.locationHistoryDate === todayIst && Array.isArray(rider.locationHistory)
+      ? [...rider.locationHistory]
+      : [];
+
+  const lastPoint = existingHistory.length > 0 ? existingHistory[existingHistory.length - 1] : null;
+  const elapsedMs = lastPoint?.ts ? Date.now() - new Date(lastPoint.ts).getTime() : Infinity;
+  const movedKm = lastPoint
+    ? quickDistanceKm(Number(lastPoint.lat), Number(lastPoint.lng), parsedLat, parsedLng)
+    : Infinity;
+
+  const shouldAppend =
+    event !== 'ping' ||
+    !lastPoint ||
+    movedKm >= 0.025 ||
+    (orderId && lastPoint.orderId !== orderId) ||
+    elapsedMs >= 60000;
+
+  if (shouldAppend) {
+    existingHistory.push({
+      lat: parsedLat,
+      lng: parsedLng,
+      ts: nowIso,
+      orderId: orderId || null,
+      event,
+      ...(customerName ? { customerName } : {}),
+      ...(address ? { address } : {}),
+      ...(label ? { label } : {}),
+    });
+    if (existingHistory.length > 400) {
+      existingHistory.splice(0, existingHistory.length - 400);
+    }
+  }
+
+  const lastLocation = {
+    lat: parsedLat,
+    lng: parsedLng,
+    updatedAt: nowIso,
+    activeOrderId: orderId || null,
+  };
+
+  await updateDoc('users', targetDocId, {
+    lastLocation,
+    locationHistory: existingHistory,
+    locationHistoryDate: todayIst,
+    updatedAt: nowIso,
+  });
+
+  return { rider, lastLocation, trailPointAppended: shouldAppend };
+};
 
 /**
  * Peak surge hours within operating store timings (8:00 AM - 8:00 PM IST)
@@ -562,6 +641,21 @@ const confirmPickup = async (req, res, next) => {
 
     emitOrderStatusUpdate(order.orderId || id, updatedOrder);
 
+    const activeRiderId = req.user?._id || req.user?.id || order.rider?.riderId;
+    if (activeRiderId) {
+      const storeDoc = order.storeId ? await getStoreById(order.storeId).catch(() => null) : null;
+      const storeGeo = Array.isArray(storeDoc?.location?.coordinates) ? storeDoc.location.coordinates : null;
+      const pickupLat = order.rider?.lat || storeDoc?.lat || (storeGeo ? Number(storeGeo[1]) : null) || 23.371071;
+      const pickupLng = order.rider?.lng || storeDoc?.lng || (storeGeo ? Number(storeGeo[0]) : null) || 85.3124648;
+      await recordRiderTrailPoint(activeRiderId, {
+        lat: pickupLat,
+        lng: pickupLng,
+        orderId: order.orderId || id,
+        event: 'pickup',
+        label: `Picked up #${order.orderId || id}`,
+      }).catch(() => {});
+    }
+
     if (order.customer && order.customer.userId) {
       notificationService.sendToUser(order.customer.userId, {
         title: 'Order Picked Up',
@@ -590,58 +684,106 @@ const confirmPickup = async (req, res, next) => {
 
 /**
  * POST /api/rider/location
- * Broadcast rider location coordinates & dynamically re-calculate ETA
+ * Broadcast rider location coordinates, append store trail, & dynamically re-calculate ETA
  */
 const updateLocation = async (req, res, next) => {
   try {
-    const { lat, lng, orderId } = req.body;
-    if (lat && lng && orderId) {
-      const order = await getOrderByIdFS(orderId);
+    const { lat, lng, orderId } = req.body || {};
+    const parsedLat = Number(lat);
+    const parsedLng = Number(lng);
+    if (!Number.isFinite(parsedLat) || !Number.isFinite(parsedLng) || parsedLat === 0 || parsedLng === 0) {
+      return res.status(400).json({ success: false, message: 'Valid GPS coordinates are required' });
+    }
+
+    const riderId = req.user?._id || req.user?.id || null;
+    const nowIso = new Date().toISOString();
+    let order = null;
+    let routeInfo = null;
+    let remainingMins = null;
+
+    if (orderId) {
+      order = await getOrderByIdFS(orderId);
       if (order) {
+        const orderDocId = order.id || order._id || orderId;
+        const publicOrderId = order.orderId || orderId;
         const updatePayload = {
-          'rider.lat': Number(lat),
-          'rider.lng': Number(lng),
-          updatedAt: new Date().toISOString(),
+          'rider.lat': parsedLat,
+          'rider.lng': parsedLng,
+          updatedAt: nowIso,
         };
 
-        let routeInfo = null;
         if (order.status === 'Out for Delivery') {
-          const custLat = order.customer?.lat || 23.3512;
-          const custLng = order.customer?.lng || 85.3154;
+          const custLat = Number(order.customer?.lat ?? order.deliveryAddress?.lat) || 23.3512;
+          const custLng = Number(order.customer?.lng ?? order.deliveryAddress?.lng) || 85.3154;
           routeInfo = await getRoadDistanceAndDuration(
-            { lat: Number(lat), lng: Number(lng) },
+            { lat: parsedLat, lng: parsedLng },
             { lat: custLat, lng: custLng },
-            { orderId: order.orderId || orderId }
+            { orderId: publicOrderId }
           );
 
+          remainingMins = routeInfo.durationMinutes;
           updatePayload.remainingTransitMinutes = routeInfo.durationMinutes;
-          updatePayload.etaStage = routeInfo.distanceKm <= 0.8 || routeInfo.durationMinutes <= 5 ? 'NEAR_DOORSTEP' : 'IN_TRANSIT';
+          updatePayload.etaStage =
+            routeInfo.distanceKm <= 0.8 || routeInfo.durationMinutes <= 5 ? 'NEAR_DOORSTEP' : 'IN_TRANSIT';
         }
 
-        await updateDoc('orders', orderId, updatePayload);
+        await updateDoc('orders', orderDocId, updatePayload);
         const updatedOrder = { ...order, ...updatePayload };
-        emitOrderStatusUpdate(order.orderId || orderId, updatedOrder);
+        emitOrderStatusUpdate(publicOrderId, updatedOrder);
 
-        const { getIO } = require('../socket');
         const io = getIO();
         if (io) {
-          const room = `order:${order.orderId || orderId}`;
           const locationPayload = {
-            orderId: order.orderId || orderId,
-            riderId: req.user?._id || order.rider?.riderId,
-            latitude: Number(lat),
-            longitude: Number(lng),
-            lat: Number(lat),
-            lng: Number(lng),
-            eta: `${updatePayload.remainingTransitMinutes || 12} mins`,
+            orderId: publicOrderId,
+            riderId: riderId || order.rider?.riderId,
+            latitude: parsedLat,
+            longitude: parsedLng,
+            lat: parsedLat,
+            lng: parsedLng,
+            eta: `${updatePayload.remainingTransitMinutes || order.remainingTransitMinutes || 12} mins`,
+            etaMinutes: updatePayload.remainingTransitMinutes ?? order.remainingTransitMinutes ?? null,
+            roadDistanceKm: routeInfo?.distanceKm ?? null,
             polyline: routeInfo?.polyline || '',
-            timestamp: new Date().toISOString(),
+            timestamp: nowIso,
           };
-          io.to(room).emit('rider:location:update', locationPayload);
-          io.to(room).emit('rider:location_changed', locationPayload);
+          const rooms = new Set([`order:${publicOrderId}`]);
+          if (orderDocId && orderDocId !== publicOrderId) rooms.add(`order:${orderDocId}`);
+          rooms.forEach((room) => {
+            io.to(room).emit('rider:location:update', locationPayload);
+            io.to(room).emit('rider:location_changed', locationPayload);
+          });
         }
       }
     }
+
+    const effectiveRiderId = riderId || order?.rider?.riderId;
+    let riderDoc = null;
+    if (effectiveRiderId) {
+      const trailRes = await recordRiderTrailPoint(effectiveRiderId, {
+        lat: parsedLat,
+        lng: parsedLng,
+        orderId: order?.orderId || orderId || null,
+        event: 'ping',
+      }).catch(() => null);
+      riderDoc = trailRes?.rider || null;
+    }
+
+    const storeId = riderDoc?.storeId || order?.storeId || 'S001';
+    emitStoreRiderLocation(storeId, {
+      riderId: effectiveRiderId ? String(effectiveRiderId) : null,
+      riderName: riderDoc?.name || order?.rider?.name || 'Delivery Rider',
+      storeId,
+      orderId: order?.orderId || orderId || null,
+      lat: parsedLat,
+      lng: parsedLng,
+      latitude: parsedLat,
+      longitude: parsedLng,
+      etaMinutes: remainingMins,
+      roadDistanceKm: routeInfo?.distanceKm ?? null,
+      event: 'ping',
+      timestamp: nowIso,
+    });
+
     res.status(200).json({ success: true, message: 'Location updated and live ETA recalculated' });
   } catch (error) {
     next(error);
@@ -872,6 +1014,40 @@ const completeDelivery = async (req, res, next) => {
 
     const updatedOrder = { ...order, ...updatePayload };
     emitOrderStatusUpdate(order.orderId || id, updatedOrder);
+
+    const activeDeliveryRiderId = riderId || order.rider?.riderId;
+    if (activeDeliveryRiderId) {
+      const dropLat = Number(order.customer?.lat ?? order.deliveryAddress?.lat ?? order.rider?.lat);
+      const dropLng = Number(order.customer?.lng ?? order.deliveryAddress?.lng ?? order.rider?.lng);
+      if (Number.isFinite(dropLat) && Number.isFinite(dropLng) && dropLat !== 0 && dropLng !== 0) {
+        const dropAddr =
+          typeof order.customer?.address === 'string'
+            ? order.customer.address
+            : order.deliveryAddress?.formattedAddress || '';
+        await recordRiderTrailPoint(activeDeliveryRiderId, {
+          lat: dropLat,
+          lng: dropLng,
+          orderId: order.orderId || id,
+          event: 'delivered',
+          customerName: order.customer?.name || 'Customer',
+          address: dropAddr,
+          label: `Delivered #${order.orderId || id}`,
+        }).catch(() => {});
+
+        emitStoreRiderLocation(order.storeId || 'S001', {
+          riderId: String(activeDeliveryRiderId),
+          riderName: order.rider?.name || 'Delivery Rider',
+          storeId: order.storeId || 'S001',
+          orderId: order.orderId || id,
+          lat: dropLat,
+          lng: dropLng,
+          latitude: dropLat,
+          longitude: dropLng,
+          event: 'delivered',
+          timestamp: new Date().toISOString(),
+        });
+      }
+    }
 
     // In-app payout notification for rider
     if (riderId) {

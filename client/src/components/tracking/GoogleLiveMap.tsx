@@ -3,6 +3,25 @@
 import React, { useEffect, useRef, useState } from "react";
 import { setOptions, importLibrary } from "@googlemaps/js-api-loader";
 
+export interface MapTrailPoint {
+  lat: number;
+  lng: number;
+  event?: string;
+  label?: string;
+  ts?: string;
+  orderId?: string | null;
+}
+
+export interface MapStopPoint {
+  orderId: string;
+  sequence?: number;
+  status: string;
+  customerName?: string;
+  address?: string;
+  lat?: number | null;
+  lng?: number | null;
+}
+
 interface GoogleLiveMapProps {
   riderLat?: number;
   riderLng?: number;
@@ -14,6 +33,10 @@ interface GoogleLiveMapProps {
   customerLng?: number;
   customerAddress?: string;
   orderStatus?: string;
+  trail?: MapTrailPoint[];
+  stops?: MapStopPoint[];
+  hideSingleCustomerPin?: boolean;
+  showRiderMarker?: boolean;
   className?: string;
 }
 
@@ -24,12 +47,16 @@ export default function GoogleLiveMap({
   riderLng = 85.3154,
   riderName = "Delivery Rider",
   storeName = "Fulfillment Store",
-  storeLat = 23.3441,
-  storeLng = 85.3096,
+  storeLat = 23.371071,
+  storeLng = 85.3124648,
   customerLat = 23.3644,
   customerLng = 85.3243,
   customerAddress = "Your Kitchen",
   orderStatus = "Out for Delivery",
+  trail,
+  stops,
+  hideSingleCustomerPin = false,
+  showRiderMarker = true,
   className = "h-52 w-full rounded-2xl overflow-hidden",
 }: GoogleLiveMapProps) {
   const mapRef = useRef<HTMLDivElement>(null);
@@ -38,12 +65,16 @@ export default function GoogleLiveMap({
 
   const googleMapInstance = useRef<any>(null);
   const riderMarkerInstance = useRef<any>(null);
+  const routePolylineInstance = useRef<any>(null);
+  const trailPolylineInstance = useRef<any>(null);
+  const stopMarkersRef = useRef<any[]>([]);
+  const latestCoordsRef = useRef({ riderLat, riderLng, trail, stops });
+  latestCoordsRef.current = { riderLat, riderLng, trail, stops };
 
   const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY;
 
   useEffect(() => {
     if (!apiKey || apiKey.trim() === "" || apiKey === "your_google_maps_api_key_here") {
-      // No API key yet, will use interactive styled GPS visualizer
       return;
     }
 
@@ -64,14 +95,23 @@ export default function GoogleLiveMap({
         const google = (window as any).google;
         if (!google || !mapRef.current) return;
 
+        const cur = latestCoordsRef.current;
         const bounds = new google.maps.LatLngBounds();
         const storePos = { lat: storeLat, lng: storeLng };
-        const riderPos = { lat: riderLat, lng: riderLng };
+        const riderPos = { lat: cur.riderLat, lng: cur.riderLng };
         const custPos = { lat: customerLat, lng: customerLng };
 
         bounds.extend(storePos);
         bounds.extend(riderPos);
-        bounds.extend(custPos);
+        if (!hideSingleCustomerPin) {
+          bounds.extend(custPos);
+        }
+        (cur.stops || []).forEach((s) => {
+          if (s.lat && s.lng) bounds.extend({ lat: Number(s.lat), lng: Number(s.lng) });
+        });
+        (cur.trail || []).forEach((t) => {
+          if (t.lat && t.lng) bounds.extend({ lat: Number(t.lat), lng: Number(t.lng) });
+        });
 
         const map = new google.maps.Map(mapRef.current, {
           center: riderPos,
@@ -80,7 +120,7 @@ export default function GoogleLiveMap({
           zoomControl: true,
           streetViewControl: false,
           mapTypeControl: false,
-          fullscreenControl: false,
+          fullscreenControl: true,
           styles: [
             {
               featureType: "poi",
@@ -89,62 +129,85 @@ export default function GoogleLiveMap({
             },
           ],
         });
-        map.fitBounds(bounds, 40);
+        map.fitBounds(bounds, 45);
         googleMapInstance.current = map;
 
-        // Store Marker
-        new google.maps.Marker({
+        // Store Marker (Always clearly visible at Shop Hub)
+        const storeMarker = new google.maps.Marker({
           position: storePos,
           map,
-          title: storeName,
+          title: `${storeName} (Shop Hub)`,
+          zIndex: 960,
+          label: { text: "HUB", color: "#ffffff", fontSize: "9px", fontWeight: "800" },
           icon: {
             path: google.maps.SymbolPath.CIRCLE,
-            scale: 8,
-            fillColor: "#941717",
+            scale: 14,
+            fillColor: "#b91c1c",
             fillOpacity: 1,
             strokeColor: "#ffffff",
-            strokeWeight: 2,
+            strokeWeight: 2.5,
           },
         });
-
-        // Customer Marker
-        new google.maps.Marker({
-          position: custPos,
-          map,
-          title: "Delivery Destination",
-          icon: {
-            path: google.maps.SymbolPath.CIRCLE,
-            scale: 8,
-            fillColor: "#059669",
-            fillOpacity: 1,
-            strokeColor: "#ffffff",
-            strokeWeight: 2,
-          },
+        const storeInfo = new google.maps.InfoWindow({
+          content: `<div style="font-family:sans-serif;font-size:12px;"><strong>${storeName}</strong><br/><span style="color:#64748b;">Origin Shop Hub</span></div>`,
         });
+        storeMarker.addListener("click", () => storeInfo.open(map, storeMarker));
 
-        // Live Rider Marker
+        // Single Customer Marker (Customer tracking view)
+        if (!hideSingleCustomerPin) {
+          new google.maps.Marker({
+            position: custPos,
+            map,
+            title: customerAddress || "Delivery Destination",
+            icon: {
+              path: google.maps.SymbolPath.CIRCLE,
+              scale: 8,
+              fillColor: "#059669",
+              fillOpacity: 1,
+              strokeColor: "#ffffff",
+              strokeWeight: 2,
+            },
+          });
+        }
+
+        // Live Rider Marker (hidden in Admin view when rider hasn't sent live GPS yet)
         const riderMarker = new google.maps.Marker({
           position: riderPos,
-          map,
+          map: showRiderMarker ? map : null,
           title: riderName,
+          zIndex: 999,
           icon: {
             path: google.maps.SymbolPath.CIRCLE,
             scale: 10,
             fillColor: "#f59e0b",
             fillOpacity: 1,
-            strokeColor: "#ffffff",
-            strokeWeight: 3,
+            strokeColor: "#1e293b",
+            strokeWeight: 2.5,
           },
         });
         riderMarkerInstance.current = riderMarker;
 
-        // Connecting Route Line
-        new google.maps.Polyline({
-          path: [storePos, riderPos, custPos],
+        // Traveled Breadcrumb Trail Polyline (Admin Shop-to-Doorstep history)
+        const trailPath = (cur.trail && cur.trail.length > 0)
+          ? [storePos, ...cur.trail.map((pt) => ({ lat: Number(pt.lat), lng: Number(pt.lng) }))]
+          : [];
+        trailPolylineInstance.current = new google.maps.Polyline({
+          path: trailPath,
+          geodesic: true,
+          strokeColor: "#2563eb",
+          strokeOpacity: 0.9,
+          strokeWeight: 4,
+          map,
+        });
+
+        // Active Connecting Route Line (Customer view or next active stop)
+        const activeRoutePath = hideSingleCustomerPin ? [] : [storePos, riderPos, custPos];
+        routePolylineInstance.current = new google.maps.Polyline({
+          path: activeRoutePath,
           geodesic: true,
           strokeColor: "#941717",
-          strokeOpacity: 0.8,
-          strokeWeight: 4,
+          strokeOpacity: 0.75,
+          strokeWeight: 3.5,
           map,
         });
 
@@ -164,18 +227,85 @@ export default function GoogleLiveMap({
     return () => {
       isMounted = false;
     };
-  }, [apiKey, storeLat, storeLng, customerLat, customerLng, riderLat, riderLng, riderName, storeName]);
+  }, [apiKey, storeLat, storeLng, customerLat, customerLng, hideSingleCustomerPin, riderName, storeName, customerAddress]);
 
-  // Update rider marker dynamically when riderLat / riderLng change via Socket.IO
+  // Smoothly update rider marker, breadcrumb trail, and customer doorstep pins without tearing down map
   useEffect(() => {
-    if (riderMarkerInstance.current && isGoogleMapLoaded) {
-      const newPos = { lat: riderLat, lng: riderLng };
+    const google = (window as any).google;
+    const map = googleMapInstance.current;
+    if (!google || !map || !isGoogleMapLoaded) return;
+
+    const storePos = { lat: storeLat, lng: storeLng };
+    const newPos = { lat: riderLat, lng: riderLng };
+
+    if (riderMarkerInstance.current) {
       riderMarkerInstance.current.setPosition(newPos);
-      if (googleMapInstance.current) {
-        googleMapInstance.current.panTo(newPos);
+      riderMarkerInstance.current.setMap(showRiderMarker ? map : null);
+    }
+
+    if (routePolylineInstance.current) {
+      if (!hideSingleCustomerPin) {
+        routePolylineInstance.current.setPath([storePos, newPos, { lat: customerLat, lng: customerLng }]);
+      } else if (showRiderMarker) {
+        const nextStop = (stops || []).find(
+          (s) => s.status === "Out for Delivery" && s.lat && s.lng
+        );
+        routePolylineInstance.current.setPath(
+          nextStop ? [newPos, { lat: Number(nextStop.lat), lng: Number(nextStop.lng) }] : []
+        );
+      } else {
+        routePolylineInstance.current.setPath([]);
       }
     }
-  }, [riderLat, riderLng, isGoogleMapLoaded]);
+
+    if (trailPolylineInstance.current && Array.isArray(trail)) {
+      const path = trail.length > 0
+        ? [storePos, ...trail.map((pt) => ({ lat: Number(pt.lat), lng: Number(pt.lng) })), ...(showRiderMarker ? [newPos] : [])]
+        : [];
+      trailPolylineInstance.current.setPath(path);
+    }
+
+    // Re-sync doorstep stop markers in Admin mode
+    stopMarkersRef.current.forEach((m) => m.setMap(null));
+    stopMarkersRef.current = [];
+    if (Array.isArray(stops) && stops.length > 0) {
+      const infoWindow = new google.maps.InfoWindow();
+      stops.forEach((stop, idx) => {
+        if (!stop.lat || !stop.lng) return;
+        const isDelivered = stop.status === "Delivered";
+        const marker = new google.maps.Marker({
+          position: { lat: Number(stop.lat), lng: Number(stop.lng) },
+          map,
+          title: `#${stop.sequence || idx + 1} ${stop.customerName || "Customer"} (${stop.status})`,
+          label: {
+            text: String(stop.sequence || idx + 1),
+            color: "#ffffff",
+            fontSize: "11px",
+            fontWeight: "800",
+          },
+          icon: {
+            path: google.maps.SymbolPath.CIRCLE,
+            scale: 12,
+            fillColor: isDelivered ? "#059669" : "#0284c7",
+            fillOpacity: 1,
+            strokeColor: "#ffffff",
+            strokeWeight: 2,
+          },
+        });
+        marker.addListener("click", () => {
+          infoWindow.setContent(
+            `<div style="font-family:sans-serif;font-size:12px;max-width:210px;">
+              <strong>#${stop.sequence || idx + 1} · ${stop.customerName || "Customer"}</strong><br/>
+              <span style="color:#64748b;">Order #${stop.orderId} · <b>${stop.status}</b></span><br/>
+              <span style="color:#334155;">${stop.address || ""}</span>
+            </div>`
+          );
+          infoWindow.open(map, marker);
+        });
+        stopMarkersRef.current.push(marker);
+      });
+    }
+  }, [riderLat, riderLng, trail, stops, isGoogleMapLoaded, storeLat, storeLng, customerLat, customerLng, hideSingleCustomerPin, showRiderMarker]);
 
   // If Google Maps loaded successfully, render the map container
   if (apiKey && !loadError) {
@@ -183,8 +313,8 @@ export default function GoogleLiveMap({
       <div className={`relative border border-gray-200 shadow-inner ${className}`}>
         <div ref={mapRef} className="w-full h-full" />
         <div className="absolute top-2 left-2 bg-white/90 backdrop-blur-xs px-2.5 py-1 rounded-lg border border-gray-200 text-[10px] font-bold text-gray-700 flex items-center gap-1.5 shadow-xs">
-          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-          <span>Live Google Maps GPS Active</span>
+          <span className={`w-2 h-2 rounded-full ${showRiderMarker ? "bg-emerald-500 animate-pulse" : "bg-amber-500"}`} />
+          <span>{showRiderMarker ? "Live Google Maps GPS Active" : "Awaiting Live Rider GPS Ping"}</span>
         </div>
       </div>
     );

@@ -12,8 +12,34 @@ class LocationPermissionScreen extends StatefulWidget {
   State<LocationPermissionScreen> createState() => _LocationPermissionScreenState();
 }
 
-class _LocationPermissionScreenState extends State<LocationPermissionScreen> {
+class _LocationPermissionScreenState extends State<LocationPermissionScreen> with WidgetsBindingObserver {
   bool _isRequesting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) async {
+    if (state == AppLifecycleState.resumed && mounted) {
+      final locationProvider = context.read<RiderLocationProvider>();
+      final granted = await locationProvider.verifyLiveLocationAccess();
+      if (granted && mounted) {
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const MainShellScreen()),
+          (route) => false,
+        );
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
 
   Future<void> _grantPermission() async {
     setState(() => _isRequesting = true);
@@ -24,13 +50,17 @@ class _LocationPermissionScreenState extends State<LocationPermissionScreen> {
     if (!mounted) return;
 
     if (granted) {
-      Navigator.of(context).pushReplacement(
+      Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (_) => const MainShellScreen()),
+        (route) => false,
       );
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Location permission is required while on duty for order assignment and live delivery tracking.'),
+        SnackBar(
+          content: Text(
+            locationProvider.blockReason ??
+                'Live GPS & Location permission is mandatory to use the Rider App.',
+          ),
           backgroundColor: AppColors.error,
           behavior: SnackBarBehavior.floating,
         ),
@@ -40,7 +70,12 @@ class _LocationPermissionScreenState extends State<LocationPermissionScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    final locationProvider = context.watch<RiderLocationProvider>();
+    final reason = locationProvider.blockReason;
+
+    return PopScope(
+      canPop: false,
+      child: Scaffold(
       backgroundColor: Colors.white,
       body: SafeArea(
         child: Padding(
@@ -111,6 +146,34 @@ class _LocationPermissionScreenState extends State<LocationPermissionScreen> {
 
               const Spacer(),
 
+              if (reason != null && reason.isNotEmpty) ...[
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppColors.error.withOpacity(0.08),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppColors.error.withOpacity(0.35)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.gps_off_rounded, color: AppColors.error, size: 20),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          reason,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.error,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+              ],
+
               // Action button
               SizedBox(
                 height: 52,
@@ -146,6 +209,7 @@ class _LocationPermissionScreenState extends State<LocationPermissionScreen> {
             ],
           ),
         ),
+      ),
       ),
     );
   }

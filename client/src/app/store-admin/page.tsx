@@ -32,6 +32,7 @@ import Pagination from "@/components/common/Pagination";
 import StoreScheduleTab from "@/components/store-admin/StoreScheduleTab";
 import OrderEditModal from "@/components/store-admin/OrderEditModal";
 import DateFilterDropdown from "@/components/store-admin/DateFilterDropdown";
+import AdminTrackRiderModal, { TrackRiderTarget } from "@/components/store-admin/AdminTrackRiderModal";
 import PaymentsLedgerTab from "@/components/admin/PaymentsLedgerTab";
 import CustomerOrderHistoryModal from "@/components/admin/CustomerOrderHistoryModal";
 
@@ -1127,6 +1128,7 @@ function LiveOrdersTab({ onOrderAdvanced, storeData }: { onOrderAdvanced?: (orde
   const [loading, setLoading] = useState(true);
   const [backendAreas, setBackendAreas] = useState<string[]>([]);
   const [printModalOrder, setPrintModalOrder] = useState<any>(null);
+  const [trackRiderTarget, setTrackRiderTarget] = useState<TrackRiderTarget | null>(null);
 
   const pageRef = useRef(page);
   pageRef.current = page;
@@ -2710,6 +2712,36 @@ function LiveOrdersTab({ onOrderAdvanced, storeData }: { onOrderAdvanced?: (orde
                             </span>
                           );
                         })()}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setTrackRiderTarget({
+                              riderId: o.rider?.riderId || o.rider?.id,
+                              riderName: o.rider?.name,
+                              riderPhone: o.rider?.phone,
+                              orderId: o.orderId || o.id,
+                              storeId: storeData?.storeId || o.storeId,
+                            });
+                          }}
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "4px",
+                            background: "#0284c7",
+                            color: "#fff",
+                            border: "none",
+                            borderRadius: "6px",
+                            padding: "3px 8px",
+                            fontSize: "0.72rem",
+                            fontWeight: 700,
+                            cursor: "pointer",
+                            marginLeft: "4px",
+                          }}
+                        >
+                          <span className="material-symbols-outlined text-[13px]">location_on</span>
+                          <span>Track Rider</span>
+                        </button>
                       </div>
                     )}
 
@@ -4181,6 +4213,13 @@ function LiveOrdersTab({ onOrderAdvanced, storeData }: { onOrderAdvanced?: (orde
         <ThermalKOTModal
           order={printModalOrder}
           onClose={() => setPrintModalOrder(null)}
+        />
+      )}
+
+      {trackRiderTarget && (
+        <AdminTrackRiderModal
+          target={trackRiderTarget}
+          onClose={() => setTrackRiderTarget(null)}
         />
       )}
 
@@ -7363,6 +7402,7 @@ function RidersTab({ storeId }: { storeId?: string }) {
   const [selectedOrder, setSelectedOrder] = useState<any | null>(null);
   const [selectedRiderId, setSelectedRiderId] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [trackRiderTarget, setTrackRiderTarget] = useState<TrackRiderTarget | null>(null);
 
   // Pagination & Filtering
   const [riderSearch, setRiderSearch] = useState("");
@@ -8048,6 +8088,39 @@ function RidersTab({ storeId }: { storeId?: string }) {
                   </span>
                 )}
               </div>
+
+              {r.riderStatus === "On Delivery" && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTrackRiderTarget({
+                      riderId: r.id || r._id,
+                      riderName: r.name,
+                      riderPhone: r.phone,
+                      storeId: storeId || r.storeId,
+                    })
+                  }
+                  style={{
+                    marginTop: "10px",
+                    width: "100%",
+                    background: "#f0f9ff",
+                    color: "#0284c7",
+                    border: "1px solid #bae6fd",
+                    borderRadius: "8px",
+                    padding: "7px 12px",
+                    fontSize: "0.76rem",
+                    fontWeight: 800,
+                    cursor: "pointer",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: "6px",
+                  }}
+                >
+                  <span className="material-symbols-outlined text-[15px]">location_on</span>
+                  <span>Track Rider</span>
+                </button>
+              )}
             </div>
           );
         })}
@@ -9073,6 +9146,13 @@ function RidersTab({ storeId }: { storeId?: string }) {
             </div>
           </div>
         </div>
+      )}
+
+      {trackRiderTarget && (
+        <AdminTrackRiderModal
+          target={trackRiderTarget}
+          onClose={() => setTrackRiderTarget(null)}
+        />
       )}
     </div>
   );

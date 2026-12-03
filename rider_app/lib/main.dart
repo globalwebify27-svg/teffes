@@ -68,8 +68,37 @@ class TeffesRiderApp extends StatelessWidget {
   }
 }
 
-class RiderRootGate extends StatelessWidget {
+class RiderRootGate extends StatefulWidget {
   const RiderRootGate({super.key});
+
+  @override
+  State<RiderRootGate> createState() => _RiderRootGateState();
+}
+
+class _RiderRootGateState extends State<RiderRootGate> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        context.read<RiderLocationProvider>().verifyLiveLocationAccess();
+      }
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      context.read<RiderLocationProvider>().verifyLiveLocationAccess();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {

@@ -4,8 +4,8 @@
  * Computes road distance, transit duration, operational prep target, and multi-phase ETA stage.
  */
 
-// Default store hub coordinates (Kishore Ganj Hub, Ranchi)
-const DEFAULT_HUB_COORDS = { lat: 23.3441, lng: 85.3096 };
+// Default store hub coordinates (TeFFe's Kishore Ganj / Harmu Rd Hub, Ranchi)
+const DEFAULT_HUB_COORDS = { lat: 23.371071, lng: 85.3124648 };
 
 // City delivery speed: 22 km/h average for motorcycle in Ranchi traffic
 const AVG_CITY_SPEED_KMH = 22;
