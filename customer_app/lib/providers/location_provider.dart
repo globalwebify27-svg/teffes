@@ -681,11 +681,11 @@ class LocationProvider with ChangeNotifier {
               .toList();
           if (serverList.isNotEmpty) {
             _savedAddresses = serverList;
-            final newest = serverList.firstWhere(
-              (a) => a.line1.trim().toLowerCase() == line1.trim().toLowerCase() && a.pincode.trim() == cleanPin,
-              orElse: () => serverList.last,
-            );
+            final newest = res.data['address'] != null
+                ? AddressModel.fromJson(Map<String, dynamic>.from(res.data['address'] as Map))
+                : serverList.last;
             _selectedAddress = newest;
+            _isGpsDetected = false;
             await _persistSelectedAddress(newest);
             notifyListeners();
           }

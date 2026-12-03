@@ -997,6 +997,7 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                             : const Icon(Icons.radio_button_unchecked_rounded, color: AppColors.borderHairline, size: 22),
                         onTap: () {
                           location.selectAddress(addr);
+                          setState(() => _locationVerification = null);
                           Navigator.pop(ctx);
                           _fetchStores();
                           if (_fulfillmentType != 'pickup' && (addr.latitude == null || addr.longitude == null)) {
@@ -1428,6 +1429,9 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
           return;
         }
       } on DioException catch (dioErr) {
+        if (_selectedPaymentMethod == 'wallet') {
+          auth.fetchCurrentUser();
+        }
         final respData = dioErr.response?.data;
         final statusCode = dioErr.response?.statusCode ?? 0;
         if (statusCode >= 400 && statusCode < 500) {

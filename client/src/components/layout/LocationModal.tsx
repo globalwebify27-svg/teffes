@@ -60,8 +60,9 @@ export default function LocationModal() {
       toast.warning("Please enter your city", "City Missing");
       return;
     }
-    if (!newAddr.pincode.trim()) {
-      toast.warning("Please enter your pincode", "Pincode Missing");
+    const cleanPin = newAddr.pincode.replace(/\D/g, "").trim();
+    if (cleanPin.length !== 6) {
+      toast.warning("Please enter a valid 6-digit pincode", "Invalid Pincode");
       return;
     }
 
@@ -70,7 +71,7 @@ export default function LocationModal() {
       const guestLoc = {
         label: newAddr.tag,
         shortAddress: `${newAddr.line1.slice(0, 24)}, ${newAddr.city}`,
-        fullAddress: `${newAddr.line1}, ${newAddr.line2 ? newAddr.line2 + ", " : ""}${newAddr.city} ${newAddr.pincode}`,
+        fullAddress: `${newAddr.line1}, ${newAddr.line2 ? newAddr.line2 + ", " : ""}${newAddr.city} ${cleanPin}`,
         isSet: true,
       };
       setCurrentLocation(guestLoc);
@@ -83,10 +84,13 @@ export default function LocationModal() {
 
     setIsSaving(true);
     try {
-      const res = await api.post<{ success: boolean; addresses: UserAddress[] }>("/user/addresses", newAddr);
+      const res = await api.post<{ success: boolean; address?: UserAddress; addresses: UserAddress[] }>("/user/addresses", {
+        ...newAddr,
+        pincode: cleanPin,
+      });
       if (res.data.success && res.data.addresses) {
         updateUserInStorage({ addresses: res.data.addresses });
-        const newest = res.data.addresses[res.data.addresses.length - 1];
+        const newest = res.data.address || res.data.addresses[res.data.addresses.length - 1];
         if (newest) {
           selectSavedAddress(newest);
         }

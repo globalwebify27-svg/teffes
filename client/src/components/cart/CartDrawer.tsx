@@ -842,7 +842,7 @@ export default function CartDrawer() {
         return;
       }
 
-      const res = await api.post<{ success: boolean; addresses: Address[] }>("/user/addresses", {
+      const res = await api.post<{ success: boolean; address?: Address; addresses: Address[] }>("/user/addresses", {
         ...newAddress,
         isDefault: true,
       });
@@ -850,9 +850,10 @@ export default function CartDrawer() {
       if (res.data.success && Array.isArray(res.data.addresses)) {
         updateUserInStorage({ addresses: res.data.addresses });
         setAddresses(res.data.addresses);
-        const newest = res.data.addresses[res.data.addresses.length - 1];
+        setLocationVerification(null);
+        const newest = res.data.address || res.data.addresses[res.data.addresses.length - 1];
+        const addrId = newest ? (newest._id || (newest as any).id || "") : "";
         if (newest) {
-          const addrId = newest._id || (newest as any).id || "";
           setSelectedAddressId(addrId);
           selectSavedAddress({
             _id: addrId,
@@ -869,8 +870,11 @@ export default function CartDrawer() {
           });
         }
         await refreshSavedAddresses(res.data.addresses as any);
+        await fetchAvailableStores(res.data.addresses, addrId || undefined);
         setShowAddAddressForm(false);
-        setView("cart");
+        if (view === "address") {
+          setView("cart");
+        }
         setNewAddress({ tag: "Home", line1: "", line2: "", city: "", pincode: "" });
         toast.success("Delivery address saved and selected!", "Address Saved");
       }
@@ -3432,14 +3436,20 @@ export default function CartDrawer() {
                       <div
                         key={addr._id}
                         onClick={() => {
-                          setSelectedAddressId(addr._id);
+                          const addrId = addr._id || (addr as any).id || "";
+                          setSelectedAddressId(addrId);
+                          setLocationVerification(null);
                           selectSavedAddress({
-                            _id: addr._id,
+                            _id: addrId,
                             tag: addr.tag,
                             line1: addr.line1,
                             line2: addr.line2,
                             city: addr.city,
                             pincode: addr.pincode,
+                            lat: addr.lat ?? addr.latitude ?? undefined,
+                            lng: addr.lng ?? addr.longitude ?? undefined,
+                            locationPrecision: addr.locationPrecision,
+                            isApproximate: addr.isApproximate,
                             isDefault: addr.isDefault,
                           });
                           setView("cart");

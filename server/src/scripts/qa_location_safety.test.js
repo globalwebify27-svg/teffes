@@ -529,6 +529,151 @@ async function runTests() {
     assert.strictEqual(guestValidRes.out.statusCode, 201, `Guest valid failed: ${JSON.stringify(guestValidRes.out.body)}`);
 
     console.log('✅ 4. Saved-address ownership, spoof/stale GPS immunity, fail-closed blocks & COD/Wallet/PayU/Guest flows passed.');
+
+    // 5. E2E Add-Address -> /stores/available -> Order Placement across real Ranchi localities (including neighborhood polygons)
+    const authStaging = require('../controllers/staging/auth.staging.controller');
+    const e2eAddresses = [
+      { tag: 'Home', line1: 'Bariatu Housing Colony', line2: 'Near RIMS', city: 'Ranchi', pincode: '834009' },
+      { tag: 'Work', line1: 'Qtr No 45, Sector 2, HEC Colony, Dhurwa', line2: '', city: 'Ranchi', pincode: '834004' },
+      { tag: 'Other', line1: 'Flat 302, Shivalik Heights, Harmu Road', line2: 'Near Kishore Ganj Chowk', city: 'Ranchi', pincode: '834001' },
+    ];
+    for (const addrInput of e2eAddresses) {
+      const addRes = makeMockRes();
+      await authStaging.createUserAddress(
+        { user: { id: userAId, _id: userAId }, body: addrInput },
+        addRes
+      );
+      assert.strictEqual(addRes.out.statusCode, 201, `Add address failed for ${addrInput.line1}: ${JSON.stringify(addRes.out.body)}`);
+      const saved = addRes.out.body.address;
+      assert.ok(saved && saved.lat && saved.lng, `Expected saved coords for ${addrInput.line1}`);
+      assert.strictEqual(saved.locationPrecision, 'exact', `Expected exact precision for ${addrInput.line1}`);
+      assert.strictEqual(saved.isApproximate, false);
+
+      const availRes = makeMockRes();
+      await availableStoresHandler(
+        {
+          body: {
+            type: 'delivery',
+            items: [],
+            lat: saved.lat,
+            lng: saved.lng,
+            customerLat: saved.lat,
+            customerLng: saved.lng,
+            locationPrecision: saved.locationPrecision,
+            isApproximate: saved.isApproximate,
+            city: saved.city,
+            pincode: saved.pincode,
+            address: `${saved.line1} ${saved.city} ${saved.pincode}`,
+          },
+          query: {},
+        },
+        availRes,
+        (e) => { throw e; }
+      );
+      const testStoreEval = availRes.out.body.stores.find((s) => s.storeId === TEST_STORE_ID);
+      assert.strictEqual(availRes.out.body.locationVerification.status, 'verified');
+      assert.strictEqual(testStoreEval.isWithinRadius, true, `${addrInput.line1} should be within 10km radius`);
+
+      const e2eOrdId = `TEST_E2E_ADD_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+      createdOrderIds.push(e2eOrdId);
+      const ordRes = makeMockRes();
+      await orderCtrl.createOrder(
+        makeOrderReq(userA, {
+          orderId: e2eOrdId,
+          addressId: saved.id || saved._id,
+          shippingAddress: `${saved.line1}, ${saved.city} - ${saved.pincode}`,
+          customerLat: saved.lat,
+          customerLng: saved.lng,
+          pincode: saved.pincode,
+          paymentMethod: 'Cash on Delivery',
+        }),
+        ordRes,
+        (e) => { throw e; }
+      );
+      assert.strictEqual(ordRes.out.statusCode, 201, `Order placement failed for ${addrInput.line1}: ${JSON.stringify(ordRes.out.body)}`);
+    }
+    console.log('✅ 5. E2E Add-Address -> /stores/available -> Order Placement passed for real Ranchi neighborhoods.');
+
+    // 6. E2E Edit-Address -> re-geocodes accurately -> Order Placement succeeds
+    const editRes = makeMockRes();
+    await authStaging.updateUserAddress(
+      {
+        user: { id: userAId, _id: userAId },
+        params: { addressId: addrMissingCoordsId },
+        body: { line1: 'House 12, Hinoo Main Road', line2: 'Near Hinoo Chowk', city: 'Ranchi', pincode: '834002' },
+      },
+      editRes
+    );
+    assert.strictEqual(editRes.out.statusCode, 200);
+    const updatedAddr = editRes.out.body.addresses.find((a) => (a.id || a._id) === addrMissingCoordsId);
+    assert.ok(updatedAddr.lat && updatedAddr.lng);
+    assert.strictEqual(updatedAddr.locationPrecision, 'exact');
+    assert.strictEqual(updatedAddr.isApproximate, false);
+
+    const editedOrdId = `TEST_E2E_EDIT_${Date.now()}`;
+    createdOrderIds.push(editedOrdId);
+    const editedOrdRes = makeMockRes();
+    await orderCtrl.createOrder(
+      makeOrderReq(userA, {
+        orderId: editedOrdId,
+        addressId: addrMissingCoordsId,
+        shippingAddress: 'House 12, Hinoo Main Road, Ranchi - 834002',
+        paymentMethod: 'Cash on Delivery',
+      }),
+      editedOrdRes,
+      (e) => { throw e; }
+    );
+    assert.strictEqual(editedOrdRes.out.statusCode, 201, `Edited address order failed: ${JSON.stringify(editedOrdRes.out.body)}`);
+    console.log('✅ 6. E2E Edit-Address re-geocoding & checkout passed.');
+
+    // 7. E2E Live GPS Flow (reverseGeocode -> /stores/available -> createOrder without addressId)
+    const gpsLat = 23.3441;
+    const gpsLng = 85.3096;
+    const revGeo = await googleMapsService.reverseGeocode(gpsLat, gpsLng);
+    assert.strictEqual(revGeo.success, true);
+    const gpsAvailRes = makeMockRes();
+    await availableStoresHandler(
+      {
+        body: {
+          type: 'delivery',
+          items: [],
+          lat: gpsLat,
+          lng: gpsLng,
+          customerLat: gpsLat,
+          customerLng: gpsLng,
+          pincode: revGeo.pincode || '',
+          address: revGeo.formattedAddress || 'Current Location, Ranchi',
+        },
+        query: {},
+      },
+      gpsAvailRes,
+      (e) => { throw e; }
+    );
+    const gpsStoreEval = gpsAvailRes.out.body.stores.find((s) => s.storeId === TEST_STORE_ID);
+    assert.strictEqual(gpsAvailRes.out.body.locationVerification.status, 'verified');
+    assert.strictEqual(gpsStoreEval.isWithinRadius, true);
+
+    const gpsOrdId = `TEST_E2E_GPS_${Date.now()}`;
+    createdOrderIds.push(gpsOrdId);
+    const gpsOrdRes = makeMockRes();
+    await orderCtrl.createOrder(
+      makeOrderReq(userA, {
+        orderId: gpsOrdId,
+        addressId: undefined,
+        shippingAddress: revGeo.formattedAddress || 'Current Location, Ranchi',
+        customerLat: gpsLat,
+        customerLng: gpsLng,
+        lat: gpsLat,
+        lng: gpsLng,
+        pincode: revGeo.pincode || '',
+        paymentMethod: 'Cash on Delivery',
+      }),
+      gpsOrdRes,
+      (e) => { throw e; }
+    );
+    assert.strictEqual(gpsOrdRes.out.statusCode, 201, `Live GPS order failed: ${JSON.stringify(gpsOrdRes.out.body)}`);
+    console.log('✅ 7. E2E Live GPS reverseGeocode -> /stores/available -> createOrder passed.');
+
     console.log('\n🎉 ALL LOCATION SAFETY REGRESSION TESTS PASSED SUCCESSFULLY!\n');
   } finally {
     await cleanup();

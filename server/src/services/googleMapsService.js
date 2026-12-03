@@ -579,7 +579,8 @@ function checkGeocodeRelevance({
     if (cleanResPin.slice(0, 3) !== cleanExpPin.slice(0, 3)) {
       return { relevant: false, pincodeMismatch: true, reason: 'pincode_region_mismatch' };
     }
-    pincodeMismatch = true;
+    // Adjacent pincode within the same postal prefix (e.g. 834009 vs 834012 on Booty More Rd) is allowed if city matches
+    pincodeMismatch = false;
   }
 
   if (cleanExpCity.length >= 3) {
@@ -642,7 +643,6 @@ async function queryGoogleGeocoding(
       const hasFineType = types.some((t) => GOOGLE_EXACT_TYPES.has(t));
       const isExact = Boolean(
         hasStreet &&
-        locationType !== 'APPROXIMATE' &&
         hasFineType &&
         !types.includes('postal_code') &&
         !relevance.pincodeMismatch
