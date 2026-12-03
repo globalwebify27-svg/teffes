@@ -387,13 +387,13 @@ export default function StoreStatusModal({
                     }
                     className="w-full px-3 py-2 text-xs font-semibold border border-emerald-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600"
                   />
-                  <p className="text-[10.5px] text-gray-500 mt-1">
-                    {whatsappRecipient.trim()
-                      ? `Store alerts will be sent to: ${whatsappRecipient.trim()}`
-                      : storePhoneFallback
-                        ? `Fallback active: alerts will go to Store Phone (${storePhoneFallback}).`
+                  {(whatsappRecipient.trim() || !storePhoneFallback) && (
+                    <p className="text-[10.5px] text-gray-500 mt-1">
+                      {whatsappRecipient.trim()
+                        ? `Store alerts will be sent to: ${whatsappRecipient.trim()}`
                         : "Enter a 10-digit or +91 WhatsApp number to receive store alerts."}
-                  </p>
+                    </p>
+                  )}
                 </div>
               )}
             </div>

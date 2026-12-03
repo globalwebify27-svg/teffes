@@ -85,9 +85,8 @@ const getAvailableStoresHandler = async (req, res, next) => {
     const rawPincode = (req.body?.pincode || req.body?.address?.pincode || req.query?.pincode || (pincodeMatch ? pincodeMatch[0] : '')).toString().trim();
     const pincodeHint = rawPincode.replace(/\D/g, '');
 
-    // Force geocoding if coords are missing OR if an explicit non-Ranchi pincode is selected (e.g. Pune 411038 vs Ranchi 834xxx)
-    const isExplicitNonRanchiPincode = pincodeHint && pincodeHint.length === 6 && !pincodeHint.startsWith('834');
-    const shouldGeocode = (customerLat === null || customerLng === null || isExplicitNonRanchiPincode) && (pincodeHint || addressHint);
+    // Geocode from address/pincode whenever exact customer coordinates were not provided
+    const shouldGeocode = (customerLat === null || customerLng === null) && Boolean(pincodeHint || addressHint);
 
     if (shouldGeocode) {
       try {
@@ -100,20 +99,11 @@ const getAvailableStoresHandler = async (req, res, next) => {
           isApproximateLocation = Boolean(geo.isApproximate);
           locationSource = geo.locationSource || geo.provider || 'geocode';
         } else {
-          // Never leave mismatched Ranchi coordinates behind when an explicit non-Ranchi pincode failed geocoding
-          if (isExplicitNonRanchiPincode) {
-            customerLat = null;
-            customerLng = null;
-          }
           locationPrecision = 'failed';
           isApproximateLocation = true;
           locationSource = 'failed';
         }
       } catch (_) {
-        if (isExplicitNonRanchiPincode) {
-          customerLat = null;
-          customerLng = null;
-        }
         locationPrecision = 'failed';
         isApproximateLocation = true;
         locationSource = 'failed';
@@ -121,7 +111,6 @@ const getAvailableStoresHandler = async (req, res, next) => {
     }
 
     const hasValidCoords = customerLat !== null && customerLng !== null && !isNaN(customerLat) && !isNaN(customerLng);
-    const isExplicitNonRanchi = (pincodeHint && pincodeHint.length === 6 && !pincodeHint.startsWith('834')) || /(pune|mumbai|delhi|bangalore|bengaluru|kolkata|hyderabad|chennai|ahmedabad|patna|jaipur)/i.test(addressHint);
 
     const activeStores = await getActiveStores();
     const evaluatedStores = [];

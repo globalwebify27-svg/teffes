@@ -305,7 +305,13 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
             // Google Maps Reverse Geocode via backend proxy
             const res = await api.get<{
               success: boolean;
+              addressLine?: string;
+              locality?: string;
+              city?: string;
+              state?: string;
+              pincode?: string;
               formattedAddress?: string;
+              provider?: string;
               address?: {
                 street?: string;
                 suburb?: string;
@@ -321,9 +327,16 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
             if (res.data?.success && res.data.formattedAddress) {
               full = res.data.formattedAddress;
               const addr = res.data.address || {};
-              const locality = addr.suburb || addr.street || "Ranchi";
-              const city = addr.city || "Ranchi";
-              short = `${locality}, ${city}`;
+              const locality =
+                res.data.locality ||
+                res.data.addressLine ||
+                addr.suburb ||
+                addr.street ||
+                res.data.city ||
+                addr.city ||
+                "Ranchi";
+              const city = res.data.city || addr.city || "Ranchi";
+              short = locality.toLowerCase() === city.toLowerCase() ? locality : `${locality}, ${city}`;
             }
 
             const newLoc: CurrentLocation = {

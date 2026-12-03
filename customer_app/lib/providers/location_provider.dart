@@ -254,8 +254,7 @@ class LocationProvider with ChangeNotifier {
 
         if (res.data != null &&
             res.data['success'] == true &&
-            res.data['provider'] != 'fallback' &&
-            res.data['locality'] != 'Kishore Ganj') {
+            res.data['provider'] != 'fallback') {
           line1 = res.data['addressLine'] ?? 'Current Location';
           localityName = res.data['locality'] ?? res.data['city'] ?? 'Current Location';
           city = res.data['city'] ?? 'Ranchi';

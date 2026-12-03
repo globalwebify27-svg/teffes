@@ -2705,13 +2705,21 @@ export default function CartDrawer() {
 
             {/* To Pay Summary Banner */}
             <div className="bg-white px-5 py-3 border-b border-gray-200 flex items-center justify-between shrink-0 shadow-2xs">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <span className="font-headline-sm font-bold text-gray-800 text-[15px]">To Pay:</span>
-                {isPickup && (
+                {isPickup ? (
                   <span className="text-[11px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full">
                     Store Pickup (₹0 Delivery)
                   </span>
-                )}
+                ) : isAfterHours ? (
+                  <span className="text-[11px] font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full">
+                    {holidayDeliveryCtx.badgeText}
+                  </span>
+                ) : isPreSpecialOpen ? (
+                  <span className="text-[11px] font-bold bg-sky-100 text-sky-900 px-2 py-0.5 rounded-full">
+                    Delivering Today After {formatTime12(todaySpecial?.openTime)}
+                  </span>
+                ) : null}
               </div>
               <span className="font-headline-md font-black text-emerald-600 text-[18px]">
                 ₹{finalPayable}

@@ -320,13 +320,12 @@ const createOrder = async (req, res, next) => {
         const pinMatch = addrText.match(/\b\d{6}\b/);
         const pin = String(req.body.pincode || (pinMatch ? pinMatch[0] : '')).replace(/\D/g, '').trim();
         const cityHint = (req.body.city || '').toString().trim();
-        const isExplicitNonRanchiPincode = pin && pin.length === 6 && !pin.startsWith('834');
         const clientReqApprox =
           req.body.isApproximate === true ||
           req.body.locationPrecision === 'approximate' ||
           req.body.locationPrecision === 'pincode_cache';
 
-        if (clientLat !== null && clientLng !== null && !isExplicitNonRanchiPincode && !clientReqApprox) {
+        if (clientLat !== null && clientLng !== null && !clientReqApprox) {
           custLat = clientLat;
           custLng = clientLng;
           locationPrecision = req.body.locationPrecision || 'exact';
