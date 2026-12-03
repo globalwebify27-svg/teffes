@@ -76,6 +76,9 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
 
   bool _needsLocationConfirmation(AddressModel? selAddr, StoreModel? selStore, bool isPickup) {
     if (isPickup || selAddr == null) return false;
+    final serverVerified = _locationVerification?['status'] == 'verified' &&
+        (selStore?.requiresLocationConfirmation != true);
+    if (serverVerified) return false;
     final hasValidCoords = selAddr.latitude != null &&
         selAddr.longitude != null &&
         selAddr.latitude != 0 &&
@@ -1274,8 +1277,14 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
         : location.activeAddressString;
     final activeInstruction = isPickup ? _pickupInstructionController.text.trim() : _deliveryInstruction;
 
-    final double? custLat = isPickup ? null : ((selAddr?.latitude != null && selAddr!.latitude != 0) ? selAddr.latitude : null);
-    final double? custLng = isPickup ? null : ((selAddr?.longitude != null && selAddr!.longitude != 0) ? selAddr.longitude : null);
+    final verifiedLat = (_locationVerification?['status'] == 'verified' && _locationVerification?['resolvedLat'] is num)
+        ? (_locationVerification!['resolvedLat'] as num).toDouble()
+        : null;
+    final verifiedLng = (_locationVerification?['status'] == 'verified' && _locationVerification?['resolvedLng'] is num)
+        ? (_locationVerification!['resolvedLng'] as num).toDouble()
+        : null;
+    final double? custLat = isPickup ? null : ((selAddr?.latitude != null && selAddr!.latitude != 0) ? selAddr.latitude : verifiedLat);
+    final double? custLng = isPickup ? null : ((selAddr?.longitude != null && selAddr!.longitude != 0) ? selAddr.longitude : verifiedLng);
     final String? addressId = (!isPickup && _isValidSavedAddressId(selAddr)) ? selAddr!.id : null;
     final String? rawPincode = isPickup
         ? null

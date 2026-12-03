@@ -669,6 +669,74 @@ async function queryGoogleGeocoding(
   return null;
 }
 
+async function queryGooglePlacesTextSearch(
+  query,
+  apiKey,
+  { fallbackCity = 'Ranchi', fallbackPincode = '', expectedCity = '', expectedPincode = '' } = {}
+) {
+  if (!query || !apiKey || apiKey.includes('placeholder') || apiKey.includes('your_')) {
+    return null;
+  }
+  try {
+    const response = await fetch('https://places.googleapis.com/v1/places:searchText', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Goog-Api-Key': apiKey,
+        'X-Goog-FieldMask': 'places.displayName,places.formattedAddress,places.location,places.types',
+      },
+      body: JSON.stringify({
+        textQuery: query,
+        regionCode: 'IN',
+        maxResultCount: 3,
+      }),
+    });
+    if (!response.ok) return null;
+    const data = await response.json();
+    const places = Array.isArray(data?.places) ? data.places : [];
+    for (const p of places) {
+      const lat = p?.location?.latitude;
+      const lng = p?.location?.longitude;
+      if (!lat || !lng) continue;
+
+      const formatted = String(p.formattedAddress || '');
+      const types = Array.isArray(p.types) ? p.types : [];
+      const coarseOnly =
+        types.length > 0 &&
+        types.every((t) => GOOGLE_COARSE_ONLY_TYPES.has(t) || t === 'locality' || t === 'postal_code' || t === 'administrative_area_level_2');
+      if (coarseOnly) continue;
+
+      const pinMatch = formatted.match(/\b\d{6}\b/);
+      const resPincode = pinMatch ? pinMatch[0] : '';
+      const relevance = checkGeocodeRelevance({
+        formattedAddress: formatted,
+        resCity: fallbackCity,
+        resPincode,
+        expectedCity,
+        expectedPincode,
+      });
+      if (!relevance.relevant) continue;
+
+      return {
+        success: true,
+        latitude: Number(lat),
+        longitude: Number(lng),
+        city: fallbackCity || 'Ranchi',
+        state: 'Jharkhand',
+        pincode: resPincode || fallbackPincode,
+        formattedAddress: formatted,
+        provider: 'google_places',
+        precision: 'exact',
+        isApproximate: false,
+        locationSource: 'street_address',
+      };
+    }
+  } catch (e) {
+    console.warn('[geocodePincodeOrAddress] Google Places fallback warning:', e.message);
+  }
+  return null;
+}
+
 async function queryNominatimGeocoding({
   pincode = '',
   addressQuery = '',
@@ -771,6 +839,42 @@ async function geocodePincodeOrAddress({ pincode = '', address = '', city = '' }
       expectedPincode: cleanPincode,
       hasStreet: true,
     });
+    if (googleStreet && !googleStreet.isApproximate) {
+      setAddressCache(cacheKey, {
+        latitude: googleStreet.latitude,
+        longitude: googleStreet.longitude,
+        city: googleStreet.city,
+        state: googleStreet.state,
+        pincode: googleStreet.pincode,
+        formattedAddress: googleStreet.formattedAddress,
+        precision: googleStreet.precision,
+        isApproximate: googleStreet.isApproximate,
+        locationSource: googleStreet.locationSource,
+      });
+      return googleStreet;
+    }
+
+    const googlePlaces = await queryGooglePlacesTextSearch(fullQuery, apiKey, {
+      fallbackCity: cleanCity || 'Ranchi',
+      fallbackPincode: cleanPincode,
+      expectedCity: cleanCity,
+      expectedPincode: cleanPincode,
+    });
+    if (googlePlaces) {
+      setAddressCache(cacheKey, {
+        latitude: googlePlaces.latitude,
+        longitude: googlePlaces.longitude,
+        city: googlePlaces.city,
+        state: googlePlaces.state,
+        pincode: googlePlaces.pincode,
+        formattedAddress: googlePlaces.formattedAddress,
+        precision: googlePlaces.precision,
+        isApproximate: googlePlaces.isApproximate,
+        locationSource: googlePlaces.locationSource,
+      });
+      return googlePlaces;
+    }
+
     if (googleStreet) {
       setAddressCache(cacheKey, {
         latitude: googleStreet.latitude,

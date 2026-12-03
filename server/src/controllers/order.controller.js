@@ -217,6 +217,19 @@ const createOrder = async (req, res, next) => {
     let isApproximateLocation = true;
     let authoritativeSavedAddress = null;
 
+    let storeLat = 23.371071;
+    let storeLng = 85.3124648;
+    if (storeDoc?.location && Array.isArray(storeDoc.location.coordinates) && storeDoc.location.coordinates.length >= 2) {
+      storeLng = storeDoc.location.coordinates[0];
+      storeLat = storeDoc.location.coordinates[1];
+    } else if (storeDoc?.lat && storeDoc?.lng) {
+      storeLat = Number(storeDoc.lat);
+      storeLng = Number(storeDoc.lng);
+    } else if (resolvedStoreId === 'S004') {
+      storeLat = 23.332;
+      storeLng = 85.321;
+    }
+
     // ─── Delivery Radius Restriction & Ownership Check (Fail-Closed Geolocation) ───
     if (!isPickup) {
       const maxRadius = typeof storeDoc?.deliveryRadiusKm === 'number' ? storeDoc.deliveryRadiusKm : 10;
@@ -352,19 +365,6 @@ const createOrder = async (req, res, next) => {
           locationPrecision: 'failed',
           message: 'We could not verify your delivery location coordinates. Please select or confirm your exact delivery address or detect your GPS location (or choose Store Pickup).',
         });
-      }
-
-      let storeLat = 23.371071;
-      let storeLng = 85.3124648;
-      if (storeDoc?.location && Array.isArray(storeDoc.location.coordinates) && storeDoc.location.coordinates.length >= 2) {
-        storeLng = storeDoc.location.coordinates[0];
-        storeLat = storeDoc.location.coordinates[1];
-      } else if (storeDoc?.lat && storeDoc?.lng) {
-        storeLat = Number(storeDoc.lat);
-        storeLng = Number(storeDoc.lng);
-      } else if (resolvedStoreId === 'S004') {
-        storeLat = 23.332;
-        storeLng = 85.321;
       }
 
       const distKm = calculateDistanceKm(custLat, custLng, storeLat, storeLng);

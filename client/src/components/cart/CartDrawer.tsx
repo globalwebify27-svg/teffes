@@ -45,6 +45,8 @@ interface LocationVerificationState {
   precision?: string;
   isApproximate?: boolean;
   requiresConfirmation?: boolean;
+  resolvedLat?: number | null;
+  resolvedLng?: number | null;
   source?: string;
   message?: string | null;
 }
@@ -312,7 +314,7 @@ export default function CartDrawer() {
         activeAddr?.line2,
         activeAddr?.city,
         activeAddr?.pincode,
-      ].filter(Boolean).join(" ");
+      ].filter(Boolean).join(", ");
 
       // Fallback to currentLocation.fullAddress ONLY when Live GPS or address record already missing from list
       let effectiveAddress = fullAddressStr;
@@ -636,10 +638,16 @@ export default function CartDrawer() {
     (activeAddress as any)?.locationPrecision === "approximate" ||
     (activeAddress as any)?.locationPrecision === "pincode_cache"
   );
+  const serverVerified = Boolean(
+    locationVerification?.status === "verified" &&
+    selectedStore &&
+    !selectedStore.requiresLocationConfirmation
+  );
   const needsLocationConfirmation = Boolean(
     fulfillmentType === "delivery" &&
     Boolean(activeAddress) &&
     isLocationSet &&
+    !serverVerified &&
     (
       locationVerification?.requiresConfirmation ||
       selectedStore?.requiresLocationConfirmation ||
@@ -947,15 +955,17 @@ export default function CartDrawer() {
       addrText = currentLocation.fullAddress;
     }
 
-    // Saved addresses MUST use only their own persisted coordinates (never stale GPS fallback)
+    // Saved addresses MUST use only their own persisted coordinates (or server-verified address coords, never stale GPS fallback)
     const rawSavedLat = (activeAddress as any)?.lat ?? (activeAddress as any)?.latitude;
     const rawSavedLng = (activeAddress as any)?.lng ?? (activeAddress as any)?.longitude;
+    const verifiedServerLat = serverVerified && hasValidCoord(locationVerification?.resolvedLat) ? locationVerification?.resolvedLat : undefined;
+    const verifiedServerLng = serverVerified && hasValidCoord(locationVerification?.resolvedLng) ? locationVerification?.resolvedLng : undefined;
     const effectiveLat = isLiveGps
-      ? (hasValidCoord(currentLocation?.lat) ? currentLocation.lat : undefined)
-      : (hasValidCoord(rawSavedLat) ? rawSavedLat : undefined);
+      ? (hasValidCoord(currentLocation?.lat) ? currentLocation.lat : verifiedServerLat)
+      : (hasValidCoord(rawSavedLat) ? rawSavedLat : verifiedServerLat);
     const effectiveLng = isLiveGps
-      ? (hasValidCoord(currentLocation?.lng) ? currentLocation.lng : undefined)
-      : (hasValidCoord(rawSavedLng) ? rawSavedLng : undefined);
+      ? (hasValidCoord(currentLocation?.lng) ? currentLocation.lng : verifiedServerLng)
+      : (hasValidCoord(rawSavedLng) ? rawSavedLng : verifiedServerLng);
 
     const rawPin = activeAddress?.pincode || (addrText ? (addrText.match(/\b\d{6}\b/) || [])[0] : undefined);
     const effectivePincode = rawPin ? String(rawPin).replace(/\D/g, "") : undefined;
@@ -988,7 +998,7 @@ export default function CartDrawer() {
       }
 
       const details = getEffectiveAddressDetails();
-      const hasResolvedCoords = hasValidCoord(details.lat) && hasValidCoord(details.lng);
+      const hasResolvedCoords = (hasValidCoord(details.lat) && hasValidCoord(details.lng)) || serverVerified;
       if (!hasResolvedCoords || needsLocationConfirmation) {
         toast.warning(
           locationVerification?.message ||

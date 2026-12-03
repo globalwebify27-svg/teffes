@@ -280,6 +280,8 @@ const getAvailableStoresHandler = async (req, res, next) => {
       precision: !hasValidCoords ? 'failed' : locationPrecision,
       isApproximate: !hasValidCoords ? true : isApproximateLocation,
       requiresConfirmation: type === 'delivery' && (!hasValidCoords || isApproximateLocation),
+      resolvedLat: hasValidCoords && !isApproximateLocation ? customerLat : null,
+      resolvedLng: hasValidCoords && !isApproximateLocation ? customerLng : null,
       source: locationSource,
       message: !hasValidCoords
         ? 'Please confirm your exact delivery address or detect your GPS location to verify delivery eligibility.'
