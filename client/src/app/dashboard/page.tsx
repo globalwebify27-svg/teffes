@@ -11,6 +11,7 @@ import GoogleLiveMap from "@/components/tracking/GoogleLiveMap";
 import { getSocket } from "@/lib/socket";
 import { toast } from "@/lib/toast";
 import { useLocation } from "@/context/LocationContext";
+import { getRelativeMorningDeliveryLabel } from "@/lib/deliverySlotDisplay";
 
 type TabKey = "orders" | "support" | "addresses" | "profile" | "policy";
 
@@ -967,36 +968,14 @@ export default function DashboardPage() {
 
 
 
-  const getScheduledDayLabel = (order: any): "Today" | "Tomorrow" => {
-    const getISTDateStr = (dateVal: any) => {
-      if (!dateVal) return "";
-      const d = new Date(dateVal);
-      if (isNaN(d.getTime())) return "";
-      const ist = new Date(d.getTime() + (5.5 * 60 * 60 * 1000));
-      const y = ist.getUTCFullYear();
-      const m = String(ist.getUTCMonth() + 1).padStart(2, "0");
-      const day = String(ist.getUTCDate()).padStart(2, "0");
-      return `${y}-${m}-${day}`;
-    };
-
-    const todayIST = getISTDateStr(Date.now());
-    let targetDateIST = order.scheduledDeliveryDate || order.rawOrder?.scheduledDeliveryDate || "";
-    if (!targetDateIST && order.targetDeliveryTime) {
-      targetDateIST = getISTDateStr(order.targetDeliveryTime);
-    }
-    if (!targetDateIST && order.createdAt) {
-      const placedD = new Date(order.createdAt);
-      const placedIST = new Date(placedD.getTime() + (5.5 * 60 * 60 * 1000));
-      const hour = placedIST.getUTCHours();
-      const minute = placedIST.getUTCMinutes();
-      if (hour >= 20 || (hour === 19 && minute >= 59)) {
-        targetDateIST = getISTDateStr(placedD.getTime() + 24 * 60 * 60 * 1000);
-      } else {
-        targetDateIST = getISTDateStr(placedD);
-      }
-    }
-
-    return (!targetDateIST || targetDateIST <= todayIST) ? "Today" : "Tomorrow";
+  // Helper: Resolve scheduled delivery label ("Today", "Tomorrow", or "07 Dec") using IST calendar dates
+  const getScheduledDayLabel = (order: any): string => {
+    return getRelativeMorningDeliveryLabel({
+      deliverySlot: order.deliverySlot || order.rawOrder?.deliverySlot,
+      scheduledDeliveryDate: order.scheduledDeliveryDate || order.rawOrder?.scheduledDeliveryDate,
+      targetDeliveryTime: order.targetDeliveryTime || order.rawOrder?.targetDeliveryTime,
+      createdAt: order.createdAt || order.rawOrder?.createdAt,
+    });
   };
 
   const mappedLiveOrders = liveOrders.map((o) => {
@@ -1355,6 +1334,8 @@ export default function DashboardPage() {
                                   dynamicEta = "Arriving in ~5 min";
                                 } else if (isOut) {
                                   dynamicEta = `Arriving in ${transitMins} min`;
+                                } else if (order.rider?.eta && order.rider.eta.startsWith("Scheduled:")) {
+                                  dynamicEta = order.rider.eta;
                                 } else if (raw.targetDeliveryTime || order.targetDeliveryTime) {
                                   try {
                                     const dt = new Date(raw.targetDeliveryTime || order.targetDeliveryTime);
@@ -2272,37 +2253,7 @@ export default function DashboardPage() {
                   slotLower.includes("today by 09:00 am")
                 );
 
-                // Helper to get IST date string (YYYY-MM-DD)
-                const getISTDateStr = (dateVal: any) => {
-                  if (!dateVal) return "";
-                  const d = new Date(dateVal);
-                  if (isNaN(d.getTime())) return "";
-                  const ist = new Date(d.getTime() + (5.5 * 60 * 60 * 1000));
-                  const y = ist.getUTCFullYear();
-                  const m = String(ist.getUTCMonth() + 1).padStart(2, "0");
-                  const day = String(ist.getUTCDate()).padStart(2, "0");
-                  return `${y}-${m}-${day}`;
-                };
-
-                const todayIST = getISTDateStr(Date.now());
-                let targetDateIST = trackingOrder.scheduledDeliveryDate || "";
-                if (!targetDateIST && trackingOrder.targetDeliveryTime) {
-                  targetDateIST = getISTDateStr(trackingOrder.targetDeliveryTime);
-                }
-                if (!targetDateIST && trackingOrder.createdAt) {
-                  const placedD = new Date(trackingOrder.createdAt);
-                  const placedIST = new Date(placedD.getTime() + (5.5 * 60 * 60 * 1000));
-                  const hour = placedIST.getUTCHours();
-                  const minute = placedIST.getUTCMinutes();
-                  if (hour >= 20 || (hour === 19 && minute >= 59)) {
-                    targetDateIST = getISTDateStr(placedD.getTime() + 24 * 60 * 60 * 1000);
-                  } else {
-                    targetDateIST = getISTDateStr(placedD);
-                  }
-                }
-
-                const isDeliveryToday = !targetDateIST || targetDateIST <= todayIST;
-                const scheduledDayLabel = isDeliveryToday ? "Today" : "Tomorrow";
+                const scheduledDayLabel = getScheduledDayLabel(trackingOrder);
 
                 const formattedTargetTime = isScheduledMorningOrder
                   ? `${scheduledDayLabel} by 09:00 AM`
@@ -2351,7 +2302,7 @@ export default function DashboardPage() {
                   badgeText = "Live Cutting Station";
                   mainHeading = isScheduledMorningOrder ? `Scheduled for ${scheduledDayLabel}` : `Arriving by ${formattedTargetTime}`;
                   subHeading = isScheduledMorningOrder
-                    ? `Order confirmed • Fresh cuts prepared ${scheduledDayLabel === "Today" ? "today" : "tomorrow"} morning`
+                    ? `Order confirmed • Fresh cuts prepared ${scheduledDayLabel === "Today" ? "today morning" : scheduledDayLabel === "Tomorrow" ? "tomorrow morning" : `on ${scheduledDayLabel} morning`}`
                     : "Store team slicing & packing your fresh cuts";
                   iconName = "content_cut";
                 } else if (status === "Ready") {
@@ -2700,36 +2651,7 @@ export default function DashboardPage() {
                       slotLower.includes("today by 09:00 am")
                     );
 
-                    const getISTDateStr = (dateVal: any) => {
-                      if (!dateVal) return "";
-                      const d = new Date(dateVal);
-                      if (isNaN(d.getTime())) return "";
-                      const ist = new Date(d.getTime() + (5.5 * 60 * 60 * 1000));
-                      const y = ist.getUTCFullYear();
-                      const m = String(ist.getUTCMonth() + 1).padStart(2, "0");
-                      const day = String(ist.getUTCDate()).padStart(2, "0");
-                      return `${y}-${m}-${day}`;
-                    };
-
-                    const todayIST = getISTDateStr(Date.now());
-                    let targetDateIST = trackingOrder.scheduledDeliveryDate || "";
-                    if (!targetDateIST && trackingOrder.targetDeliveryTime) {
-                      targetDateIST = getISTDateStr(trackingOrder.targetDeliveryTime);
-                    }
-                    if (!targetDateIST && trackingOrder.createdAt) {
-                      const placedD = new Date(trackingOrder.createdAt);
-                      const placedIST = new Date(placedD.getTime() + (5.5 * 60 * 60 * 1000));
-                      const hour = placedIST.getUTCHours();
-                      const minute = placedIST.getUTCMinutes();
-                      if (hour >= 20 || (hour === 19 && minute >= 59)) {
-                        targetDateIST = getISTDateStr(placedD.getTime() + 24 * 60 * 60 * 1000);
-                      } else {
-                        targetDateIST = getISTDateStr(placedD);
-                      }
-                    }
-
-                    const isDeliveryToday = !targetDateIST || targetDateIST <= todayIST;
-                    const scheduledDayLabel = isDeliveryToday ? "Today" : "Tomorrow";
+                    const scheduledDayLabel = getScheduledDayLabel(trackingOrder);
                     return (
                       <div className={`flex items-start gap-2.5 ${!isDelivered ? "opacity-50" : ""}`}>
                         <span

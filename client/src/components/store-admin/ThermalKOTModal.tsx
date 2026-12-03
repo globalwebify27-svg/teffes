@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useRef } from "react";
+import { formatOrderDeliverySlotDisplay } from "@/lib/deliverySlotDisplay";
 
 interface OrderItem {
   name: string;
@@ -78,36 +79,9 @@ interface ThermalKOTModalProps {
   onClose: () => void;
 }
 
-const IST_MS = 5.5 * 60 * 60 * 1000;
-const ymd = (d: Date) =>
-  `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
-
 function getSlotDisplay(order: ThermalOrder): string | null {
-  if (!order.deliverySlot) return null;
-  let slot = order.deliverySlot;
-  const todayIST = ymd(new Date(Date.now() + IST_MS));
-  let targetIST = order.scheduledDeliveryDate || "";
-  if (!targetIST && order.targetDeliveryTime) {
-    const dt = new Date(order.targetDeliveryTime);
-    if (!isNaN(dt.getTime())) targetIST = ymd(new Date(dt.getTime() + IST_MS));
-  }
-  if (!targetIST && order.createdAt) {
-    const placed = new Date(order.createdAt);
-    const placedIST = new Date(placed.getTime() + IST_MS);
-    const h = placedIST.getUTCHours();
-    const m = placedIST.getUTCMinutes();
-    targetIST =
-      h >= 20 || (h === 19 && m >= 59)
-        ? ymd(new Date(placed.getTime() + 24 * 60 * 60 * 1000 + IST_MS))
-        : ymd(placedIST);
-  }
-  const isToday = !targetIST || targetIST <= todayIST;
-  if (isToday && /tomorrow/i.test(slot)) {
-    slot = slot
-      .replace(/Next-Day Delivery:\s*Tomorrow/i, "Morning Delivery: Today")
-      .replace(/Tomorrow/i, "Today");
-  }
-  return slot;
+  const formatted = formatOrderDeliverySlotDisplay(order);
+  return formatted || null;
 }
 
 export default function ThermalKOTModal({ order, onClose }: ThermalKOTModalProps) {

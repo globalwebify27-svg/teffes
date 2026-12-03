@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_dimensions.dart';
 import '../../core/utils/currency_formatter.dart';
+import '../../core/utils/delivery_slot_display.dart';
 import '../../core/utils/page_transitions.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/location_provider.dart';
@@ -1647,6 +1648,34 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   ),
                               ],
                             ),
+                            if (isLive && ord.deliverySlot != null && ord.deliverySlot!.trim().isNotEmpty) ...[
+                              const SizedBox(height: 6),
+                              Builder(
+                                builder: (_) {
+                                  final formattedSlot = DeliverySlotDisplay.formatOrderDeliverySlot(ord);
+                                  final label = DeliverySlotDisplay.getRelativeMorningLabel(ord);
+                                  final isToday = label == 'Today';
+                                  return Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: isToday ? const Color(0xFFECFDF5) : const Color(0xFFFEF3C7),
+                                      borderRadius: BorderRadius.circular(5),
+                                      border: Border.all(
+                                        color: isToday ? const Color(0xFFA7F3D0) : const Color(0xFFFDE68A),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      formattedSlot,
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: isToday ? const Color(0xFF065F46) : const Color(0xFF92400E),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ],
                             const SizedBox(height: 10),
                             // Row 2: Total Amount on Left, Track Live Button / View Receipt on Right
                             Row(

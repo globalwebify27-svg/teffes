@@ -64,7 +64,11 @@ const {
 const notificationService = require('../services/notificationService');
 const whatsappService = require('../services/whatsappService');
 const { emitOrderStatusUpdate, emitInventoryUpdate, emitOrderCreated } = require('../socket');
-const { getTodayISTDateString } = require('../utils/etaCalculator');
+const {
+  getTodayISTDateString,
+  formatShortISTDate,
+  shiftYmd,
+} = require('../utils/etaCalculator');
 
 const {
   getStoreBatchConfig,
@@ -2269,6 +2273,68 @@ const updateStoreStatus = async (req, res, next) => {
 };
 
 /**
+ * Finds the next non-closed IST date (YYYY-MM-DD) starting from a given closed IST date.
+ */
+const findNextOpenDateFromYmd = (startClosedYmd, specialSchedules = {}) => {
+  let cursor = shiftYmd(startClosedYmd, 1);
+  for (let i = 0; i < 60; i++) {
+    if (specialSchedules[cursor]?.mode === 'closed') {
+      cursor = shiftYmd(cursor, 1);
+    } else {
+      break;
+    }
+  }
+  return cursor;
+};
+
+/**
+ * Checks if any active delivery orders are scheduled on closed holiday dates >= todayIST.
+ */
+const findHolidayConflictOrders = async (storeId, specialSchedules = {}, todayIST) => {
+  const closedDates = new Set(
+    Object.keys(specialSchedules).filter(
+      (d) => d >= todayIST && specialSchedules[d]?.mode === 'closed'
+    )
+  );
+  if (closedDates.size === 0) return null;
+
+  const storeOrders = await getStoreOrders(storeId).catch(() => []);
+  const activeStatuses = new Set(['Pending', 'Cutting', 'Ready', 'Out for Delivery']);
+  const conflicts = [];
+
+  for (const o of storeOrders) {
+    if (!activeStatuses.has(o.status)) continue;
+    const isPickup = Boolean(o.pickupMode || o.fulfillmentType === 'pickup');
+    if (isPickup) continue;
+    const schedDate = getOrderDeliveryDateIST(o);
+    if (schedDate && closedDates.has(schedDate)) {
+      const openDateIST = findNextOpenDateFromYmd(schedDate, specialSchedules);
+      conflicts.push({
+        orderId: o.orderId || o.id,
+        customerName: o.customer?.name || 'Customer',
+        amount: o.amount,
+        status: o.status,
+        scheduledDeliveryDate: schedDate,
+        deliverySlot: o.deliverySlot || '',
+        reopeningDateIST: openDateIST,
+        reopeningShortDate: formatShortISTDate(openDateIST),
+      });
+    }
+  }
+
+  if (conflicts.length === 0) return null;
+  const primaryReopenIST = conflicts[0].reopeningDateIST;
+  const primaryReopenShort = conflicts[0].reopeningShortDate;
+  return {
+    count: conflicts.length,
+    reopeningDateIST: primaryReopenIST,
+    reopeningShortDate: primaryReopenShort,
+    affectedOrders: conflicts,
+    warningMessage: `${conflicts.length} active order(s) are scheduled on marked holiday date(s). Please either cancel the order(s) in Live Orders or shift them to the store opening date (${primaryReopenShort} at 09:00 AM).`,
+  };
+};
+
+/**
  * GET /api/store-admin/schedule
  * List all upcoming/active special operating schedules for this store
  */
@@ -2288,6 +2354,8 @@ const getStoreSchedules = async (req, res, next) => {
       .sort()
       .map((dateStr) => specialSchedules[dateStr]);
 
+    const holidayOrderConflict = await findHolidayConflictOrders(storeId, specialSchedules, todayIST);
+
     res.status(200).json({
       success: true,
       storeId,
@@ -2297,6 +2365,7 @@ const getStoreSchedules = async (req, res, next) => {
       todaySchedule: specialSchedules[todayIST] || null,
       upcomingSchedules: scheduleList,
       allSchedules: specialSchedules,
+      holidayOrderConflict,
     });
   } catch (error) {
     next(error);
@@ -2377,6 +2446,8 @@ const setStoreSchedule = async (req, res, next) => {
 
     await updateStoreFS(storeId, { specialSchedules });
 
+    const holidayOrderConflict = await findHolidayConflictOrders(storeId, specialSchedules, todayIST);
+
     const message = validDates.length > 1
       ? `Operating schedule successfully set for ${validDates.length} days (${validDates[0]} to ${validDates[validDates.length - 1]}).`
       : `Operating schedule for ${validDates[0]} updated successfully.`;
@@ -2387,6 +2458,91 @@ const setStoreSchedule = async (req, res, next) => {
       targetDates: validDates,
       schedule: specialSchedules[validDates[0]],
       specialSchedules,
+      holidayOrderConflict,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/store-admin/schedule/shift-holiday-orders
+ * Shifts active orders scheduled during closed holiday dates to the next store opening date at 09:00 AM IST.
+ */
+const shiftHolidayOrders = async (req, res, next) => {
+  try {
+    const storeId = getEffectiveStoreId(req);
+    const store = await getStoreById(storeId);
+    if (!store) {
+      return res.status(404).json({ success: false, message: 'Store not found' });
+    }
+
+    const todayIST = getTodayISTDateString(new Date());
+    const tomorrowIST = shiftYmd(todayIST, 1);
+    const specialSchedules = store.specialSchedules || {};
+    const conflictSummary = await findHolidayConflictOrders(storeId, specialSchedules, todayIST);
+
+    if (!conflictSummary || conflictSummary.affectedOrders.length === 0) {
+      return res.status(200).json({
+        success: true,
+        shiftedCount: 0,
+        message: 'No active holiday-conflicted orders require shifting.',
+      });
+    }
+
+    const storeOrders = await getStoreOrders(storeId).catch(() => []);
+    const orderById = new Map(storeOrders.map((o) => [String(o.orderId || o.id), o]));
+    const nowIso = new Date().toISOString();
+    let shiftedCount = 0;
+
+    for (const conflict of conflictSummary.affectedOrders) {
+      const existingOrder = orderById.get(String(conflict.orderId));
+      if (!existingOrder) continue;
+      const openDateIST = conflict.reopeningDateIST;
+      const [y, m, d] = openDateIST.split('-').map(Number);
+      const target9AmUtc = new Date(Date.UTC(y, m - 1, d, 3, 30, 0, 0)).toISOString();
+      const shortOpenDate = formatShortISTDate(openDateIST);
+      const newSlot = openDateIST === tomorrowIST
+        ? 'Next-Day Delivery: Tomorrow by 09:00 AM'
+        : `Morning Delivery: ${shortOpenDate} by 09:00 AM`;
+
+      const existingTimeline = Array.isArray(existingOrder.timeline) ? existingOrder.timeline : [];
+      const docId = existingOrder.id || existingOrder.orderId || conflict.orderId;
+      await updateDoc('orders', docId, {
+        scheduledDeliveryDate: openDateIST,
+        targetDeliveryTime: target9AmUtc,
+        isNextDayOrder: true,
+        deliverySlot: newSlot,
+        etaStage: 'SCHEDULED_NEXT_DAY',
+        updatedAt: nowIso,
+        timeline: [
+          ...existingTimeline,
+          {
+            status: existingOrder.status || 'Pending',
+            timestamp: nowIso,
+            note: `Delivery shifted to store opening date (${shortOpenDate} by 09:00 AM) due to holiday schedule.`,
+          },
+        ],
+      });
+      shiftedCount += 1;
+      emitOrderStatusUpdate({
+        ...existingOrder,
+        scheduledDeliveryDate: openDateIST,
+        targetDeliveryTime: target9AmUtc,
+        isNextDayOrder: true,
+        deliverySlot: newSlot,
+        etaStage: 'SCHEDULED_NEXT_DAY',
+      });
+    }
+
+    invalidateStoreOrdersCache(storeId);
+
+    res.status(200).json({
+      success: true,
+      shiftedCount,
+      reopeningDateIST: conflictSummary.reopeningDateIST,
+      reopeningShortDate: conflictSummary.reopeningShortDate,
+      message: `Shifted ${shiftedCount} active order(s) to ${conflictSummary.reopeningShortDate} by 09:00 AM.`,
     });
   } catch (error) {
     next(error);
@@ -2757,6 +2913,7 @@ module.exports = {
   updateStoreStatus,
   getStoreSchedules,
   setStoreSchedule,
+  shiftHolidayOrders,
   removeStoreSchedule,
   getStoreRemittances,
   confirmRemittance,

@@ -7,6 +7,7 @@ import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_dimensions.dart';
 import '../../core/network/api_client.dart';
 import '../../core/utils/currency_formatter.dart';
+import '../../core/utils/delivery_slot_display.dart';
 import '../../core/utils/page_transitions.dart';
 import '../../providers/cart_provider.dart';
 import '../../providers/location_provider.dart';
@@ -127,8 +128,7 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
   }
 
   List<Map<String, dynamic>> _getHourlySlots() {
-    final now = DateTime.now();
-    final currentHour = now.hour;
+    final currentHour = _getISTNow().hour;
     final selStore = _selectedStore;
     final todaySpecial = selStore?.todaySpecialSchedule;
     int specialOpenH = 8;
@@ -178,6 +178,14 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
     }).toList();
   }
 
+  bool _isBeforeLaterSpecialOpen(StoreModel? selStore) {
+    if (selStore == null) return false;
+    final mode = selStore.todaySpecialSchedule?['mode'];
+    if (mode != 'late_opening' && mode != 'custom_hours') return false;
+    final openTime = selStore.specialOpenTime ?? '08:00';
+    return openTime.compareTo('08:00') > 0 && selStore.isBeforeSpecialOpen();
+  }
+
   Future<void> _fetchCrossSellItems() async {
     setState(() => _isLoadingCrossSell = true);
     try {
@@ -225,9 +233,7 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
     final available = _getHourlySlots().where((s) => s['isPassed'] == false).toList();
     _selectedCustomSlot = available.isNotEmpty
         ? (available.first['label'] as String)
-        : (_isEarlyMorningBefore8AM()
-            ? 'Today: 08:00 AM - 09:00 AM'
-            : 'Tomorrow: 08:00 AM - 09:00 AM');
+        : '';
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         context.read<LocationProvider>().fetchAddresses();
@@ -1093,7 +1099,31 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
     final selStore = _selectedStore;
     final isSpecialClosed = selStore != null && selStore.isClosedToday;
     final isCutoffPassed = selStore != null && (selStore.todaySpecialSchedule?['mode'] == 'half_day' || selStore.todaySpecialSchedule?['mode'] == 'custom_hours') && selStore.isSpecialCutoffPassed();
-    final isAfterHours = !isPickup && (_isAfter8PM() || isSpecialClosed || isCutoffPassed);
+    final isPreSpecialOpen = !isPickup &&
+        !isSpecialClosed &&
+        !isCutoffPassed &&
+        !_isNightAfter8PM() &&
+        _isBeforeLaterSpecialOpen(selStore);
+    final isAfterHours = !isPickup && (
+      isSpecialClosed ||
+      isCutoffPassed ||
+      _isNightAfter8PM() ||
+      (_isEarlyMorningBefore8AM() && !isPreSpecialOpen)
+    );
+    final hourlySlots = _getHourlySlots();
+    final availableCustomSlots = hourlySlots.where((s) => s['isPassed'] == false).toList();
+    final bool allCustomSlotsPassed = availableCustomSlots.isEmpty;
+    final effectiveCustomSlot = availableCustomSlots.any((s) => s['label'] == _selectedCustomSlot)
+        ? _selectedCustomSlot
+        : (availableCustomSlots.isNotEmpty ? availableCustomSlots.first['label'] as String : '');
+    final holidayCtx = DeliverySlotDisplay.resolveHolidayContext(
+      isSpecialClosedToday: isSpecialClosed,
+      isSpecialCutoffPassed: isCutoffPassed,
+      isNightAfter8PM: _isNightAfter8PM(),
+      isEarlyMorningBefore8AM: _isEarlyMorningBefore8AM(),
+      specialSchedules: selStore?.specialSchedules,
+      todaySpecial: selStore?.todaySpecialSchedule,
+    );
 
     final storeFreeThreshold = selStore?.freeDeliveryThreshold ?? 399.0;
     final storeStandardFee = selStore?.standardDeliveryFee ?? 40.0;
@@ -1104,24 +1134,21 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
 
     final isFreeDelivery = cart.subtotal >= storeFreeThreshold;
     final effectiveDeliveryFee = isPickup ? 0.0 : (isFreeDelivery ? 0.0 : storeStandardFee);
-    final expressFee = (!isPickup && !isAfterHours && _selectedSlot.contains('60 min') && storeExpressEnabled) ? storeExpressFee : 0.0;
+    final expressFee = (!isPickup && !isAfterHours && !isPreSpecialOpen && _selectedSlot.contains('60 min') && storeExpressEnabled) ? storeExpressFee : 0.0;
     final rainSurgeFee = (!isPickup && storeRainSurgeEnabled) ? storeRainSurgeFee : 0.0;
     final effectiveTip = isPickup ? 0 : _selectedTip;
     final effectiveGrandTotal = (cart.subtotal + effectiveDeliveryFee + expressFee + rainSurgeFee + effectiveTip - cart.couponDiscount).clamp(0.0, double.infinity);
     final resolvedDeliverySlot = isPickup
         ? 'Store Pickup (Counter Takeaway)'
-        : (isSpecialClosed || isCutoffPassed || _isNightAfter8PM())
-            ? 'Next-Day Delivery: Tomorrow by 09:00 AM'
-            : _isEarlyMorningBefore8AM()
-                ? 'Morning Delivery: Today by 09:00 AM'
-                : (selStore != null &&
-                        (selStore.todaySpecialSchedule?['mode'] == 'late_opening' ||
-                            selStore.todaySpecialSchedule?['mode'] == 'custom_hours') &&
-                        selStore.isBeforeSpecialOpen())
-                    ? 'Delivering Today After ${_formatTime12(selStore.specialOpenTime)}'
-                    : _selectedSlot == 'Custom Delivery'
-                        ? 'Custom Delivery: $_selectedCustomSlot'
-                        : _selectedSlot;
+        : isAfterHours
+            ? holidayCtx.scheduledDeliverySlot
+            : isPreSpecialOpen
+                ? 'Delivering Today After ${_formatTime12(selStore?.specialOpenTime)}'
+                : (_selectedSlot == 'Custom Delivery' && !allCustomSlotsPassed && effectiveCustomSlot.isNotEmpty)
+                    ? 'Custom Delivery: $effectiveCustomSlot'
+                    : (_selectedSlot.contains('60 min') && storeExpressEnabled)
+                        ? _selectedSlot
+                        : '90 Min Delivery';
 
     final selAddr = location.selectedAddress;
     if (!isPickup && selAddr == null) {
@@ -1804,7 +1831,25 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
     final selStore = _selectedStore;
     final isSpecialClosed = selStore != null && selStore.isClosedToday;
     final isCutoffPassed = selStore != null && (selStore.todaySpecialSchedule?['mode'] == 'half_day' || selStore.todaySpecialSchedule?['mode'] == 'custom_hours') && selStore.isSpecialCutoffPassed();
-    final isAfterHours = !isPickup && (_isAfter8PM() || isSpecialClosed || isCutoffPassed);
+    final isPreSpecialOpen = !isPickup &&
+        !isSpecialClosed &&
+        !isCutoffPassed &&
+        !_isNightAfter8PM() &&
+        _isBeforeLaterSpecialOpen(selStore);
+    final isAfterHours = !isPickup && (
+      isSpecialClosed ||
+      isCutoffPassed ||
+      _isNightAfter8PM() ||
+      (_isEarlyMorningBefore8AM() && !isPreSpecialOpen)
+    );
+    final holidayCtx = DeliverySlotDisplay.resolveHolidayContext(
+      isSpecialClosedToday: isSpecialClosed,
+      isSpecialCutoffPassed: isCutoffPassed,
+      isNightAfter8PM: _isNightAfter8PM(),
+      isEarlyMorningBefore8AM: _isEarlyMorningBefore8AM(),
+      specialSchedules: selStore?.specialSchedules,
+      todaySpecial: selStore?.todaySpecialSchedule,
+    );
     final storeFreeThreshold = selStore?.freeDeliveryThreshold ?? 399.0;
     final storeStandardFee = selStore?.standardDeliveryFee ?? 40.0;
     final storeExpressFee = selStore?.expressDeliveryFee ?? 50.0;
@@ -1814,7 +1859,7 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
 
     final isFreeDelivery = cart.subtotal >= storeFreeThreshold;
     final effectiveDeliveryFee = isPickup ? 0.0 : (isFreeDelivery ? 0.0 : storeStandardFee);
-    final expressFee = (!isPickup && !isAfterHours && _selectedSlot.contains('60 min') && storeExpressEnabled) ? storeExpressFee : 0.0;
+    final expressFee = (!isPickup && !isAfterHours && !isPreSpecialOpen && _selectedSlot.contains('60 min') && storeExpressEnabled) ? storeExpressFee : 0.0;
     final rainSurgeFee = (!isPickup && storeRainSurgeEnabled) ? storeRainSurgeFee : 0.0;
     final effectiveGrandTotal = (cart.subtotal + effectiveDeliveryFee + expressFee + rainSurgeFee + _selectedTip - cart.couponDiscount).clamp(0.0, double.infinity);
     final double bottomInset = MediaQuery.of(context).viewPadding.bottom;
@@ -2720,13 +2765,7 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        isSpecialClosed
-                                            ? 'Store Closed Today for Operations'
-                                            : isCutoffPassed
-                                                ? "Today's Cutoff Passed (${_formatTime12(selStore?.specialCloseTime)})"
-                                                : _isEarlyMorningBefore8AM()
-                                                    ? 'Store Opens at 8:00 AM Today'
-                                                    : 'Teffes Store Hours: 8:00 AM – 8:00 PM',
+                                        holidayCtx.bannerHeadline,
                                         style: const TextStyle(
                                           fontWeight: FontWeight.w800,
                                           fontSize: 12.5,
@@ -2735,17 +2774,7 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                                       ),
                                       const SizedBox(height: 3),
                                       Text(
-                                        isSpecialClosed
-                                            ? (selStore?.customerScheduleNote != null && selStore!.customerScheduleNote!.isNotEmpty
-                                                ? selStore.customerScheduleNote!
-                                                : 'Our fulfilling store is closed today for special kitchen maintenance. Orders placed now will be delivered tomorrow morning by 9:00 AM.')
-                                            : isCutoffPassed
-                                                ? (selStore?.customerScheduleNote != null && selStore!.customerScheduleNote!.isNotEmpty
-                                                    ? '${selStore.customerScheduleNote!}. Your order will be prepared fresh and delivered tomorrow morning by 9:00 AM.'
-                                                    : "Today's same-day delivery closed at ${_formatTime12(selStore?.specialCloseTime)}. Orders placed now will be delivered tomorrow morning by 9:00 AM.")
-                                                : _isEarlyMorningBefore8AM()
-                                                    ? 'Store timing is 8:00 AM to 8:00 PM. As you are placing your order early morning before opening, it will be delivered today by 9:00 AM.'
-                                                    : 'Store timing is 8:00 AM to 8:00 PM. As you are placing your order after 7:59 PM, it will be delivered tomorrow by 9:00 AM.',
+                                        holidayCtx.bannerDescription,
                                         style: const TextStyle(
                                           fontSize: 11.5,
                                           height: 1.35,
@@ -2765,14 +2794,14 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                                           children: [
                                             const Icon(Icons.wb_sunny_rounded, size: 13, color: Color(0xFF047857)),
                                             const SizedBox(width: 5),
-                                            Text(
-                                              (isSpecialClosed || isCutoffPassed || _isNightAfter8PM())
-                                                  ? 'Scheduled: Tomorrow by 09:00 AM'
-                                                  : 'Scheduled: Today by 09:00 AM',
-                                              style: const TextStyle(
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w800,
-                                                color: Color(0xFF047857),
+                                            Flexible(
+                                              child: Text(
+                                                holidayCtx.badgeText,
+                                                style: const TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: Color(0xFF047857),
+                                                ),
                                               ),
                                             ),
                                           ],
@@ -2784,47 +2813,55 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                               ],
                             ),
                           ),
-                        ] else ...[
-                          // Live Late Opening Notice if placed before store opens
-                          if (selStore != null &&
-                              (selStore.todaySpecialSchedule?['mode'] == 'late_opening' ||
-                                  selStore.todaySpecialSchedule?['mode'] == 'custom_hours') &&
-                              selStore.isBeforeSpecialOpen()) ...[
-                            Container(
-                              margin: const EdgeInsets.only(bottom: 10),
-                              padding: const EdgeInsets.all(10),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF0F9FF),
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(color: const Color(0xFFBAE6FD)),
-                              ),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Icon(Icons.schedule_rounded, size: 16, color: Color(0xFF0284C7)),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          'Store Opens at ${_formatTime12(selStore.specialOpenTime)} Today',
-                                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 11.5, color: Color(0xFF0369A1)),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          selStore.customerScheduleNote?.isNotEmpty == true
-                                              ? selStore.customerScheduleNote!
-                                              : 'Deliveries will commence once the kitchen opens at ${_formatTime12(selStore.specialOpenTime)}.',
-                                          style: const TextStyle(fontSize: 10.5, color: Color(0xFF0284C7)),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
+                        ] else if (isPreSpecialOpen && selStore != null) ...[
+                          // Live Late Opening / Custom Pre-Open Notice (disables express ₹50 surcharge)
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF0F9FF),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: const Color(0xFFBAE6FD)),
                             ),
-                          ],
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Icon(Icons.schedule_rounded, size: 18, color: Color(0xFF0284C7)),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Store Opens at ${_formatTime12(selStore.specialOpenTime)} Today',
+                                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: Color(0xFF0369A1)),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        selStore.customerScheduleNote?.isNotEmpty == true
+                                            ? selStore.customerScheduleNote!
+                                            : 'Deliveries will commence once the kitchen opens at ${_formatTime12(selStore.specialOpenTime)}.',
+                                        style: const TextStyle(fontSize: 11, color: Color(0xFF0284C7)),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFF10B981).withOpacity(0.12),
+                                          borderRadius: BorderRadius.circular(6),
+                                          border: Border.all(color: const Color(0xFF10B981).withOpacity(0.3)),
+                                        ),
+                                        child: Text(
+                                          'Scheduled: Delivering Today After ${_formatTime12(selStore.specialOpenTime)}',
+                                          style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF047857)),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ] else ...[
                           // Live Bad Weather / Rain Surge Alert if enabled by Store Admin
                           if (storeRainSurgeEnabled && !isPickup) ...[
                             Container(
@@ -2974,94 +3011,134 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                               ),
                               const SizedBox(width: 6),
                               // 3. Custom Delivery (8 AM - 8 PM Hourly)
-                              Expanded(
-                                child: GestureDetector(
-                                  onTap: () => setState(() => _selectedSlot = 'Custom Delivery'),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 7),
-                                    decoration: BoxDecoration(
-                                      color: _selectedSlot == 'Custom Delivery' ? AppColors.primaryLight.withOpacity(0.35) : AppColors.surfaceSubtle,
-                                      borderRadius: AppDimensions.roundedMd,
-                                      border: Border.all(
-                                        color: _selectedSlot == 'Custom Delivery' ? AppColors.primaryMaroon : AppColors.borderHairline,
+                              Builder(
+                                builder: (context) {
+                                  final hourlySlots = _getHourlySlots();
+                                  final availableSlots = hourlySlots.where((s) => s['isPassed'] == false).toList();
+                                  final bool allCustomSlotsPassed = availableSlots.isEmpty;
+                                  final bool isCustomSelected = _selectedSlot == 'Custom Delivery' && !allCustomSlotsPassed;
+                                  return Expanded(
+                                    child: GestureDetector(
+                                      onTap: allCustomSlotsPassed ? null : () => setState(() => _selectedSlot = 'Custom Delivery'),
+                                      child: Opacity(
+                                        opacity: allCustomSlotsPassed ? 0.5 : 1.0,
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 7),
+                                          decoration: BoxDecoration(
+                                            color: isCustomSelected ? AppColors.primaryLight.withOpacity(0.35) : AppColors.surfaceSubtle,
+                                            borderRadius: AppDimensions.roundedMd,
+                                            border: Border.all(
+                                              color: isCustomSelected ? AppColors.primaryMaroon : AppColors.borderHairline,
+                                            ),
+                                          ),
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Row(
+                                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                                children: [
+                                                  Text(
+                                                    'Custom',
+                                                    style: TextStyle(
+                                                      fontWeight: FontWeight.w800,
+                                                      fontSize: 11.5,
+                                                      color: isCustomSelected ? AppColors.primaryMaroon : AppColors.textPrimary,
+                                                    ),
+                                                  ),
+                                                  Container(
+                                                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1.5),
+                                                    decoration: BoxDecoration(
+                                                      color: allCustomSlotsPassed ? Colors.grey.shade200 : Colors.blue.shade50,
+                                                      borderRadius: BorderRadius.circular(4),
+                                                    ),
+                                                    child: Text(
+                                                      allCustomSlotsPassed ? 'Closed' : 'Slot',
+                                                      style: TextStyle(
+                                                        fontSize: 8.5,
+                                                        fontWeight: FontWeight.w800,
+                                                        color: allCustomSlotsPassed ? Colors.grey.shade700 : Colors.blue.shade800,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                              const SizedBox(height: 3),
+                                              Text(
+                                                allCustomSlotsPassed ? 'Slots Over' : 'Choose',
+                                                style: TextStyle(
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.bold,
+                                                  color: isCustomSelected ? AppColors.primaryMaroon : AppColors.textPrimary,
+                                                ),
+                                              ),
+                                              Text(
+                                                allCustomSlotsPassed ? 'Use 90 Min' : '8 AM - 8 PM',
+                                                style: const TextStyle(fontSize: 9, color: AppColors.textMuted),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
                                       ),
                                     ),
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                          children: [
-                                            Text(
-                                              'Custom',
-                                              style: TextStyle(
-                                                fontWeight: FontWeight.w800,
-                                                fontSize: 11.5,
-                                                color: _selectedSlot == 'Custom Delivery' ? AppColors.primaryMaroon : AppColors.textPrimary,
-                                              ),
-                                            ),
-                                            Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1.5),
-                                              decoration: BoxDecoration(
-                                                color: Colors.blue.shade50,
-                                                borderRadius: BorderRadius.circular(4),
-                                              ),
-                                              child: Text('Slot', style: TextStyle(fontSize: 8.5, fontWeight: FontWeight.w800, color: Colors.blue.shade800)),
-                                            ),
-                                          ],
-                                        ),
-                                        const SizedBox(height: 3),
-                                        Text('Choose', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: _selectedSlot == 'Custom Delivery' ? AppColors.primaryMaroon : AppColors.textPrimary)),
-                                        const Text('8 AM - 8 PM', style: TextStyle(fontSize: 9, color: AppColors.textMuted)),
-                                      ],
-                                    ),
-                                  ),
-                                ),
+                                  );
+                                },
                               ),
                             ],
                           ),
 
-                          // Hourly Slot Dropdown when Custom is selected
-                          if (_selectedSlot == 'Custom Delivery') ...[
-                            const SizedBox(height: 10),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: AppColors.surfaceSubtle,
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(color: AppColors.borderHairline),
-                              ),
-                              child: DropdownButtonHideUnderline(
-                                child: DropdownButton<String>(
-                                  isExpanded: true,
-                                  value: _selectedCustomSlot.isNotEmpty ? _selectedCustomSlot : null,
-                                  hint: const Text('Select Time Slot (8 AM – 8 PM)', style: TextStyle(fontSize: 11.5)),
-                                  icon: const Icon(Icons.arrow_drop_down, color: AppColors.primaryMaroon),
-                                  items: _getHourlySlots().map((s) {
-                                    final label = s['label'] as String;
-                                    final isPassed = s['isPassed'] as bool;
-                                    return DropdownMenuItem<String>(
-                                      value: label,
-                                      enabled: !isPassed,
-                                      child: Text(
-                                        isPassed ? '$label — (Passed)' : label,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: isPassed ? FontWeight.normal : FontWeight.w600,
-                                          color: isPassed ? AppColors.textMuted : AppColors.textPrimary,
-                                        ),
-                                      ),
-                                    );
-                                  }).toList(),
-                                  onChanged: (val) {
-                                    if (val != null) {
-                                      setState(() => _selectedCustomSlot = val);
-                                    }
-                                  },
+                          // Hourly Slot Dropdown when Custom is selected and slots are available
+                          Builder(
+                            builder: (context) {
+                              final hourlySlots = _getHourlySlots();
+                              final availableSlots = hourlySlots.where((s) => s['isPassed'] == false).toList();
+                              if (_selectedSlot != 'Custom Delivery' || availableSlots.isEmpty) {
+                                return const SizedBox.shrink();
+                              }
+                              final safeDropdownValue = availableSlots.any((s) => s['label'] == _selectedCustomSlot)
+                                  ? _selectedCustomSlot
+                                  : availableSlots.first['label'] as String;
+                              return Padding(
+                                padding: const EdgeInsets.only(top: 10),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.surfaceSubtle,
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(color: AppColors.borderHairline),
+                                  ),
+                                  child: DropdownButtonHideUnderline(
+                                    child: DropdownButton<String>(
+                                      isExpanded: true,
+                                      value: safeDropdownValue,
+                                      hint: const Text('Select Time Slot (8 AM – 8 PM)', style: TextStyle(fontSize: 11.5)),
+                                      icon: const Icon(Icons.arrow_drop_down, color: AppColors.primaryMaroon),
+                                      items: hourlySlots.map((s) {
+                                        final label = s['label'] as String;
+                                        final isPassed = s['isPassed'] as bool;
+                                        return DropdownMenuItem<String>(
+                                          value: label,
+                                          enabled: !isPassed,
+                                          child: Text(
+                                            isPassed ? '$label — (Passed)' : label,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: isPassed ? FontWeight.normal : FontWeight.w600,
+                                              color: isPassed ? AppColors.textMuted : AppColors.textPrimary,
+                                            ),
+                                          ),
+                                        );
+                                      }).toList(),
+                                      onChanged: (val) {
+                                        if (val != null) {
+                                          setState(() => _selectedCustomSlot = val);
+                                        }
+                                      },
+                                    ),
+                                  ),
                                 ),
-                              ),
-                            ),
-                          ],
+                              );
+                            },
+                          ),
                         ],
                       ],
                     ),

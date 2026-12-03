@@ -77,8 +77,8 @@ class StoreModel {
     final cH = int.tryParse(parts[0]);
     if (cH == null) return false;
     final cM = parts.length > 1 ? (int.tryParse(parts[1]) ?? 0) : 0;
-    final now = DateTime.now();
-    final currentMins = now.hour * 60 + now.minute;
+    final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+    final currentMins = nowIst.hour * 60 + nowIst.minute;
     final closeMins = cH * 60 + cM;
     return currentMins >= closeMins;
   }
@@ -90,8 +90,8 @@ class StoreModel {
     final oH = int.tryParse(parts[0]);
     if (oH == null) return false;
     final oM = parts.length > 1 ? (int.tryParse(parts[1]) ?? 0) : 0;
-    final now = DateTime.now();
-    final currentMins = now.hour * 60 + now.minute;
+    final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+    final currentMins = nowIst.hour * 60 + nowIst.minute;
     final openMins = oH * 60 + oM;
     return currentMins < openMins;
   }

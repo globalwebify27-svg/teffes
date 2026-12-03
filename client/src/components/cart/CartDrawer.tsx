@@ -8,6 +8,7 @@ import api from "@/lib/api";
 import { useLocation } from "@/context/LocationContext";
 import { toast } from "@/lib/toast";
 import { trackEvent, formatMetaCatalogId } from "@/lib/metaPixel";
+import { resolveHolidayDeliveryContext } from "@/lib/deliverySlotDisplay";
 
 interface CrossSellItemData {
   id: string;
@@ -109,6 +110,13 @@ interface StoreOption {
     closeTime?: string;
     customerNote?: string;
   } | null;
+  specialSchedules?: Record<string, {
+    date?: string;
+    mode: "half_day" | "late_opening" | "custom_hours" | "closed";
+    openTime?: string;
+    closeTime?: string;
+    customerNote?: string;
+  }> | null;
 }
 
 export default function CartDrawer() {
@@ -164,9 +172,9 @@ export default function CartDrawer() {
   const selectedStore =
     stores.find((s) => s.storeId === selectedStoreId) || stores[0] || null;
 
-  // Hourly slots from 8 AM to 8 PM with past hours and special hours respected
+  // Hourly slots from 8 AM to 8 PM (IST) with past hours and special hours respected
   const hourlySlots = useMemo(() => {
-    const currentHour = new Date().getHours();
+    const currentHour = new Date(Date.now() + 5.5 * 60 * 60 * 1000).getUTCHours();
     const todaySpecial = selectedStore?.todaySpecialSchedule;
     let specialOpenH = 8;
     let specialCloseH = 20;
@@ -208,17 +216,21 @@ export default function CartDrawer() {
     }));
   }, [selectedStore]);
 
-  // Ensure an available custom slot is pre-selected
+  const allCustomSlotsPassed = useMemo(
+    () => hourlySlots.every((s) => s.isPassed),
+    [hourlySlots]
+  );
+
+  // Ensure an available custom slot is pre-selected, and disable custom slot when all today's slots have passed
   useEffect(() => {
-    if (!customSlotTime) {
-      const firstAvailable = hourlySlots.find((s) => !s.isPassed);
-      if (firstAvailable) {
-        setCustomSlotTime(firstAvailable.label);
-      } else {
-        setCustomSlotTime("Tomorrow: 08:00 AM - 09:00 AM");
-      }
+    const firstAvailable = hourlySlots.find((s) => !s.isPassed);
+    if (!firstAvailable) {
+      if (customSlotTime) setCustomSlotTime("");
+      if (slot === "custom") setSlot("standard90");
+    } else if (!customSlotTime || !hourlySlots.some((s) => s.label === customSlotTime && !s.isPassed)) {
+      setCustomSlotTime(firstAvailable.label);
     }
-  }, [hourlySlots, customSlotTime]);
+  }, [hourlySlots, customSlotTime, slot]);
 
   // Fetch cross-sell items from database on cart open
   useEffect(() => {
@@ -718,30 +730,51 @@ export default function CartDrawer() {
     return isNightAfter8PM() || isEarlyMorningBefore8AM();
   };
 
-  const isAfterHours = !isPickup && (isAfter8PM() || isSpecialClosedToday || isSpecialCutoffPassed);
+  const isPreSpecialOpen = Boolean(
+    !isPickup &&
+    !isSpecialClosedToday &&
+    !isSpecialCutoffPassed &&
+    !isNightAfter8PM() &&
+    todaySpecial &&
+    (todaySpecial.mode === "late_opening" || todaySpecial.mode === "custom_hours") &&
+    (todaySpecial.openTime || "08:00") > "08:00" &&
+    isBeforeSpecialOpen()
+  );
+  const isAfterHours = !isPickup && (
+    isSpecialClosedToday ||
+    isSpecialCutoffPassed ||
+    isNightAfter8PM() ||
+    (isEarlyMorningBefore8AM() && !isPreSpecialOpen)
+  );
+
+  const holidayDeliveryCtx = resolveHolidayDeliveryContext({
+    isSpecialClosedToday,
+    isSpecialCutoffPassed,
+    isNightAfter8PM: isNightAfter8PM(),
+    isEarlyMorningBefore8AM: isEarlyMorningBefore8AM(),
+    specialSchedules: selectedStore?.specialSchedules || null,
+    todaySpecial,
+    formatTime12,
+  });
 
   const isFreeDelivery = subtotal >= storeFreeDeliveryThreshold;
   const effectiveDeliveryFee = isPickup ? 0 : (isFreeDelivery ? 0 : storeStandardDeliveryFee);
-  const expressFee = (!isPickup && !isAfterHours && slot === "express60" && storeExpressEnabled) ? storeExpressDeliveryFee : 0;
+  const expressFee = (!isPickup && !isAfterHours && !isPreSpecialOpen && slot === "express60" && storeExpressEnabled) ? storeExpressDeliveryFee : 0;
   const rainSurgeFee = (!isPickup && storeRainSurgeEnabled) ? storeRainSurgeFee : 0;
   const effectiveTip = isPickup ? 0 : selectedTip;
   const discountAmount = couponDiscount;
   const finalPayable = Math.max(0, subtotal + effectiveDeliveryFee + expressFee + rainSurgeFee + effectiveTip - discountAmount);
   const resolvedDeliverySlot = isPickup
     ? "Store Pickup"
-    : (isSpecialClosedToday || isSpecialCutoffPassed)
-      ? "Next-Day Delivery: Tomorrow by 09:00 AM"
-      : isNightAfter8PM()
-        ? "Next-Day Delivery: Tomorrow by 09:00 AM"
-        : isEarlyMorningBefore8AM()
-          ? "Morning Delivery: Today by 09:00 AM"
-          : (todaySpecial && (todaySpecial.mode === "late_opening" || todaySpecial.mode === "custom_hours") && isBeforeSpecialOpen())
-            ? `Delivering Today After ${formatTime12(todaySpecial.openTime)}`
-            : slot === "express60"
-              ? "Express Delivery (60 min)"
-              : slot === "custom"
-                ? `Custom Delivery: ${customSlotTime}`
-                : "90 Min Delivery";
+    : isAfterHours
+      ? holidayDeliveryCtx.scheduledDeliverySlot
+      : isPreSpecialOpen
+        ? `Delivering Today After ${formatTime12(todaySpecial?.openTime)}`
+        : slot === "express60" && storeExpressEnabled
+          ? "Express Delivery (60 min)"
+          : slot === "custom" && !allCustomSlotsPassed && customSlotTime
+            ? `Custom Delivery: ${customSlotTime}`
+            : "90 Min Delivery";
 
   const amountForFreeDelivery = Math.max(0, storeFreeDeliveryThreshold - subtotal);
   const MIN_ORDER_AMOUNT = 200;
@@ -1709,50 +1742,34 @@ export default function CartDrawer() {
                               </div>
                               <div className="flex-1">
                                 <h4 className="font-headline-sm font-extrabold text-amber-950 text-[13px] leading-tight">
-                                  {isSpecialClosedToday
-                                    ? "Store Closed Today for Operations"
-                                    : isSpecialCutoffPassed
-                                      ? `Today's Cutoff Passed (${formatTime12(todaySpecial?.closeTime)})`
-                                      : isEarlyMorningBefore8AM()
-                                        ? "Store Opens at 8:00 AM Today"
-                                        : "Teffes Store Hours: 8:00 AM – 8:00 PM"}
+                                  {holidayDeliveryCtx.bannerHeadline}
                                 </h4>
                                 <p className="font-body-sm text-amber-900/90 text-[11.5px] leading-relaxed mt-1">
-                                  {isSpecialClosedToday
-                                    ? (todaySpecial?.customerNote || "Our fulfilling store is closed today for special kitchen maintenance. Orders placed now will be delivered tomorrow morning by 9:00 AM.")
-                                    : isSpecialCutoffPassed
-                                      ? (todaySpecial?.customerNote
-                                        ? `${todaySpecial.customerNote}. Your order will be prepared fresh and delivered tomorrow morning by 9:00 AM.`
-                                        : `Today's same-day delivery closed at ${formatTime12(todaySpecial?.closeTime)}. Orders placed now will be delivered tomorrow morning by 9:00 AM.`)
-                                      : isEarlyMorningBefore8AM()
-                                        ? "Store timing is 8:00 AM to 8:00 PM. As you are placing your order early morning before opening, it will be prepared fresh and delivered today by 9:00 AM."
-                                        : "Store timing is 8:00 AM to 8:00 PM. As you are placing your order after 7:59 PM, it will be delivered tomorrow by 9:00 AM."}
+                                  {holidayDeliveryCtx.bannerDescription}
                                 </p>
                                 <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 bg-emerald-100/90 border border-emerald-200 rounded-lg text-emerald-900 text-[11px] font-bold">
                                   <span className="material-symbols-outlined text-[15px] text-emerald-700">wb_sunny</span>
-                                  <span>
-                                    {isSpecialClosedToday || isSpecialCutoffPassed || isNightAfter8PM()
-                                      ? "Scheduled: Tomorrow by 09:00 AM"
-                                      : "Scheduled: Today by 09:00 AM"}
-                                  </span>
+                                  <span>{holidayDeliveryCtx.badgeText}</span>
                                 </div>
+                              </div>
+                            </div>
+                          </div>
+                        ) : isPreSpecialOpen ? (
+                          <div className="p-3 bg-sky-50 border border-sky-200 rounded-xl flex items-start gap-2.5 text-sky-950 text-xs shadow-2xs">
+                            <span className="material-symbols-outlined text-[18px] text-sky-600 mt-0.5 shrink-0">schedule</span>
+                            <div className="flex-1">
+                              <span className="font-extrabold block text-[12.5px]">Store Opens at {formatTime12(todaySpecial?.openTime)} Today</span>
+                              <span className="text-[11px] text-sky-800 block mt-0.5 leading-relaxed">
+                                {todaySpecial?.customerNote || `Deliveries will commence once the kitchen opens at ${formatTime12(todaySpecial?.openTime)}.`}
+                              </span>
+                              <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 bg-emerald-100/90 border border-emerald-200 rounded-lg text-emerald-900 text-[11px] font-bold">
+                                <span className="material-symbols-outlined text-[15px] text-emerald-700">schedule</span>
+                                <span>Scheduled: Delivering Today After {formatTime12(todaySpecial?.openTime)}</span>
                               </div>
                             </div>
                           </div>
                         ) : (
                           <>
-                            {/* Live Late Opening Notice if placed before store opens */}
-                            {todaySpecial && (todaySpecial.mode === "late_opening" || todaySpecial.mode === "custom_hours") && isBeforeSpecialOpen() && (
-                              <div className="mb-2.5 px-3 py-2 bg-sky-50 border border-sky-200 rounded-xl flex items-start gap-2 text-sky-950 text-xs shadow-2xs">
-                                <span className="material-symbols-outlined text-[17px] text-sky-600 mt-0.5 shrink-0">schedule</span>
-                                <div>
-                                  <span className="font-extrabold block text-[12px]">Store Opens at {formatTime12(todaySpecial.openTime)} Today</span>
-                                  <span className="text-[11px] text-sky-800">
-                                    {todaySpecial.customerNote || `Deliveries will commence once the kitchen opens at ${formatTime12(todaySpecial.openTime)}.`}
-                                  </span>
-                                </div>
-                              </div>
-                            )}
                             {/* Live Bad Weather / Rain Surge Alert if enabled by Store Admin */}
                             {storeRainSurgeEnabled && (
                               <div className="mb-2 px-2.5 py-1.5 bg-amber-50 border border-amber-200/90 rounded-xl flex items-center justify-between text-[11px] text-amber-950 font-semibold shadow-xs">
@@ -1831,27 +1848,29 @@ export default function CartDrawer() {
                               {/* 3. Custom Delivery */}
                               <button
                                 type="button"
-                                disabled={!isStoreOperational}
-                                onClick={() => isStoreOperational && setSlot("custom")}
-                                style={slot === "custom" && isStoreOperational ? { borderColor: "#91000a", borderWidth: "1.5px" } : undefined}
-                                className={`p-2.5 rounded-xl border text-left transition-all flex flex-col justify-between ${!isStoreOperational
+                                disabled={!isStoreOperational || allCustomSlotsPassed}
+                                onClick={() => isStoreOperational && !allCustomSlotsPassed && setSlot("custom")}
+                                style={slot === "custom" && isStoreOperational && !allCustomSlotsPassed ? { borderColor: "#91000a", borderWidth: "1.5px" } : undefined}
+                                className={`p-2.5 rounded-xl border text-left transition-all flex flex-col justify-between ${!isStoreOperational || allCustomSlotsPassed
                                   ? "border-gray-200 bg-gray-100/70 opacity-50 cursor-not-allowed"
                                   : slot === "custom"
                                     ? "border-[#91000a] bg-red-50/60 shadow-xs ring-1 ring-[#91000a]/25 cursor-pointer"
                                     : "border-gray-200 bg-white hover:border-gray-300 cursor-pointer"
                                   }`}
-                                title={!isStoreOperational ? "Store is currently paused" : undefined}
+                                title={!isStoreOperational ? "Store is currently paused" : allCustomSlotsPassed ? "All today's custom hourly slots have passed — please choose 90 Min or Express" : undefined}
                               >
                                 <div className="flex items-center justify-between gap-1">
-                                  <span className={`font-bold text-[12px] leading-tight ${!isStoreOperational ? "text-gray-400" : "text-gray-900"}`}>Custom</span>
-                                  <span className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded-md leading-none whitespace-nowrap ${isStoreOperational ? "text-sky-800 bg-sky-100/70" : "bg-gray-200 text-gray-500"}`}>
-                                    {isStoreOperational ? "Free" : "Paused"}
+                                  <span className={`font-bold text-[12px] leading-tight ${!isStoreOperational || allCustomSlotsPassed ? "text-gray-400" : "text-gray-900"}`}>Custom</span>
+                                  <span className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded-md leading-none whitespace-nowrap ${!isStoreOperational ? "bg-gray-200 text-gray-500" : allCustomSlotsPassed ? "bg-gray-200 text-gray-600" : "text-sky-800 bg-sky-100/70"}`}>
+                                    {!isStoreOperational ? "Paused" : allCustomSlotsPassed ? "Closed" : "Free"}
                                   </span>
                                 </div>
                                 <div className="mt-1.5">
-                                  <div className={`text-[11px] font-bold leading-tight ${isStoreOperational ? "text-sky-900" : "text-gray-400"}`}>Choose</div>
+                                  <div className={`text-[11px] font-bold leading-tight ${!isStoreOperational || allCustomSlotsPassed ? "text-gray-400" : "text-sky-900"}`}>
+                                    {allCustomSlotsPassed ? "Slots Over" : "Choose"}
+                                  </div>
                                   <div className="text-[9.5px] text-gray-500 font-medium leading-tight mt-0.5">
-                                    {!isStoreOperational ? "Store Offline" : "8 AM - 8 PM"}
+                                    {!isStoreOperational ? "Store Offline" : allCustomSlotsPassed ? "Use 90 Min" : "8 AM - 8 PM"}
                                   </div>
                                 </div>
                               </button>
@@ -1864,8 +1883,8 @@ export default function CartDrawer() {
                               </p>
                             )}
 
-                            {/* Custom Delivery Dropdown when Custom is selected */}
-                            {slot === "custom" && (
+                            {/* Custom Delivery Dropdown when Custom is selected and slots are available */}
+                            {slot === "custom" && !allCustomSlotsPassed && (
                               <div className="mt-3 pt-2.5 border-t border-gray-200/80">
                                 <label className="block text-[11px] font-bold text-slate-700 mb-1.5 flex items-center justify-between">
                                   <span>Select 1-Hour Time Slot (8:00 AM – 8:00 PM):</span>
@@ -1887,11 +1906,6 @@ export default function CartDrawer() {
                                         {s.label} {s.isPassed ? "— (Passed)" : "• Available"}
                                       </option>
                                     ))}
-                                    {hourlySlots.every((s) => s.isPassed) && (
-                                      <option value="Tomorrow: 08:00 AM - 09:00 AM" className="text-emerald-700 font-bold">
-                                        Tomorrow: 08:00 AM - 09:00 AM
-                                      </option>
-                                    )}
                                   </select>
                                   <span className="material-symbols-outlined absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none text-gray-400 text-[18px]">
                                     expand_more

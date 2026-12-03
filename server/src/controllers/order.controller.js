@@ -41,6 +41,10 @@ const {
   calculateNextDay9AM,
   getTodayISTDateString,
   isPastSpecialCloseTime,
+  isBeforeSpecialOpenTime,
+  formatShortISTDate,
+  formatTime12Hour,
+  shiftYmd,
 } = require('../utils/etaCalculator');
 const { getPaymentSettings } = require('../services/firestore/siteSettings.firestore.service');
 
@@ -178,16 +182,11 @@ const createOrder = async (req, res, next) => {
       });
     }
 
-    // Check special schedule for today
+    // Check special schedule for today (closed holidays allow prebooking for next open morning at 9:00 AM)
     const nowUtc = new Date();
     const todayIST = getTodayISTDateString(nowUtc);
-    const todaySchedule = storeDoc?.specialSchedules?.[todayIST] || null;
-    if (todaySchedule && todaySchedule.mode === 'closed') {
-      return res.status(400).json({
-        success: false,
-        message: todaySchedule.customerNote || 'Our store is closed today for special operations. Please check back tomorrow.',
-      });
-    }
+    const allSchedules = storeDoc?.specialSchedules || null;
+    const todaySchedule = allSchedules?.[todayIST] || null;
 
     // Calculate authoritative items subtotal directly from items
     const itemsSubtotal = items.reduce(
@@ -446,33 +445,45 @@ const createOrder = async (req, res, next) => {
       todaySchedule.openTime &&
       isBeforeSpecialOpenTime(todaySchedule.openTime, nowUtc)
     );
+    const isBeforeLaterSpecialOpen = Boolean(
+      isBeforeSpecialOpen &&
+      String(todaySchedule?.openTime || '08:00') > '08:00'
+    );
 
     let resolvedDeliverySlot;
     let isNextDayOrder = false;
+
+    const tomorrowIST = shiftYmd(todayIST, 1);
+    const nextOpenMorningObj = calculateNextDay9AM(nowUtc, true, allSchedules);
+    const nextOpenIST = getTodayISTDateString(nextOpenMorningObj);
+    const nextOpenSlotLabel =
+      nextOpenIST === tomorrowIST
+        ? 'Next-Day Delivery: Tomorrow by 09:00 AM'
+        : `Morning Delivery: ${formatShortISTDate(nextOpenIST)} by 09:00 AM`;
 
     if (isPickup) {
       resolvedDeliverySlot = 'Store Pickup (Counter Takeaway)';
       isNextDayOrder = false;
     } else if (isSpecialClosedToday) {
-      // Scenario 1: Holiday / Store Closed All Day -> Scheduled Tomorrow 9:00 AM
-      resolvedDeliverySlot = 'Next-Day Delivery: Tomorrow by 09:00 AM';
+      // Scenario 1: Holiday / Store Closed -> Scheduled next open morning (skipping consecutive closed holidays) at 9:00 AM
+      resolvedDeliverySlot = nextOpenSlotLabel;
       isNextDayOrder = true;
     } else if (isSpecialCutoffPassed) {
-      // Scenario 2: Half Day / Custom Cutoff Passed -> Scheduled Tomorrow 9:00 AM
-      resolvedDeliverySlot = 'Next-Day Delivery: Tomorrow by 09:00 AM';
+      // Scenario 2: Half Day / Custom Cutoff Passed -> Scheduled next open morning at 9:00 AM
+      resolvedDeliverySlot = nextOpenSlotLabel;
       isNextDayOrder = true;
     } else if (isNightAfter8PM) {
-      // Scenario 3: Regular Night After 8:00 PM Closing -> Scheduled Tomorrow 9:00 AM
-      resolvedDeliverySlot = 'Next-Day Delivery: Tomorrow by 09:00 AM';
+      // Scenario 3: Regular Night After 8:00 PM Closing -> Scheduled next open morning at 9:00 AM
+      resolvedDeliverySlot = nextOpenSlotLabel;
       isNextDayOrder = true;
-    } else if (isEarlyMorningBefore8AM) {
-      // Scenario 4: Early Morning Before 8:00 AM Opening -> Scheduled Today 9:00 AM
-      resolvedDeliverySlot = 'Morning Delivery: Today by 09:00 AM';
-      isNextDayOrder = false;
-    } else if (isBeforeSpecialOpen) {
-      // Scenario 5: Before Late Opening Time Today
-      const openTimeFormatted = todaySchedule.openTime || '12:00';
+    } else if (isBeforeLaterSpecialOpen) {
+      // Scenario 4: Before Late Opening / Custom Open Time (> 08:00 AM) Today
+      const openTimeFormatted = formatTime12Hour(todaySchedule.openTime || '12:00');
       resolvedDeliverySlot = `Delivering Today After ${openTimeFormatted}`;
+      isNextDayOrder = false;
+    } else if (isEarlyMorningBefore8AM) {
+      // Scenario 5: Early Morning Before 8:00 AM Standard Opening -> Scheduled Today 9:00 AM
+      resolvedDeliverySlot = 'Morning Delivery: Today by 09:00 AM';
       isNextDayOrder = false;
     } else {
       // Scenario 6: Regular Daytime Operational Hours (08:00 AM - 07:59 PM IST)
@@ -503,26 +514,32 @@ const createOrder = async (req, res, next) => {
           resolvedDeliverySlot = '90 Min Delivery';
         }
       } else if (rawSlot.includes('60 min') || rawSlot.includes('express')) {
-        resolvedDeliverySlot = 'Express Delivery (60 min)';
+        resolvedDeliverySlot = storeDoc?.expressDeliveryEnabled !== false
+          ? 'Express Delivery (60 min)'
+          : '90 Min Delivery';
       } else {
         resolvedDeliverySlot = '90 Min Delivery';
       }
     }
 
-    const isAfterHours = !isPickup && (isNightAfter8PM || isEarlyMorningBefore8AM || isSpecialClosedToday || isSpecialCutoffPassed);
+    const isAfterHours = !isPickup && (isNightAfter8PM || (isEarlyMorningBefore8AM && !isBeforeLaterSpecialOpen) || isSpecialClosedToday || isSpecialCutoffPassed);
+    const isExpressEligibleWindow = !isPickup && !isAfterHours && !isBeforeSpecialOpen && storeDoc?.expressDeliveryEnabled !== false;
 
-    const isExpressSlot = !isPickup && !isAfterHours && Boolean(
+    const isExpressSlot = isExpressEligibleWindow && Boolean(
       (resolvedDeliverySlot && resolvedDeliverySlot.toLowerCase().includes('60 min')) ||
       (resolvedDeliverySlot && resolvedDeliverySlot.toLowerCase().includes('express'))
     );
     const freeThreshold = typeof storeDoc?.freeDeliveryThreshold === 'number' ? storeDoc.freeDeliveryThreshold : 399;
     const storeDeliveryFee = typeof storeDoc?.standardDeliveryFee === 'number' ? storeDoc.standardDeliveryFee : 40;
     const standardDeliveryFee = isPickup ? 0 : (itemsSubtotal >= freeThreshold ? 0 : storeDeliveryFee);
-    const expressFee = isExpressSlot ? (typeof storeDoc?.expressDeliveryFee === 'number' ? storeDoc.expressDeliveryFee : 50) : (isAfterHours ? 0 : (Number(req.body.expressFee) || 0));
+    const expressFee = isExpressSlot ? (typeof storeDoc?.expressDeliveryFee === 'number' ? storeDoc.expressDeliveryFee : 50) : 0;
     const rainSurgeFee = (!isPickup && storeDoc?.rainSurgeEnabled === true) ? (Number(storeDoc?.rainSurgeFee) || 15) : 0;
     const tipAmount = Number(req.body.tip) || 0;
     const computedFinalAmount = Math.max(0, itemsSubtotal + standardDeliveryFee + expressFee + rainSurgeFee + tipAmount - verifiedDiscount);
-    const finalAmount = amount !== undefined ? Number(amount) : (totalAmount !== undefined ? Number(totalAmount) : computedFinalAmount);
+    const hasDisallowedExpressFee = (Number(req.body.expressFee) || 0) > expressFee;
+    const finalAmount = hasDisallowedExpressFee
+      ? computedFinalAmount
+      : (amount !== undefined ? Number(amount) : (totalAmount !== undefined ? Number(totalAmount) : computedFinalAmount));
 
     let orderAddress = isPickup
       ? (shippingAddress || req.body.address || 'Store Pickup: Store Takeaway Counter, Ranchi')
@@ -548,12 +565,14 @@ const createOrder = async (req, res, next) => {
     const prepMinutes = Number(req.body.prepTimeMinutes) || 25;
     const initialTransit = isPickup ? 0 : 15;
     const targetDeliveryDateObj = isPickup
-      ? calculateTargetDeliveryTime(nowUtc, prepMinutes, 0, resolvedDeliverySlot, todaySchedule)
+      ? calculateTargetDeliveryTime(nowUtc, prepMinutes, 0, resolvedDeliverySlot, todaySchedule, allSchedules)
       : (isNextDayOrder
-          ? calculateNextDay9AM(nowUtc, true)
-          : (isEarlyMorningBefore8AM
-              ? calculateNextDay9AM(nowUtc, false)
-              : calculateTargetDeliveryTime(nowUtc, prepMinutes, initialTransit, resolvedDeliverySlot, todaySchedule)));
+          ? nextOpenMorningObj
+          : (isBeforeLaterSpecialOpen
+              ? calculateTargetDeliveryTime(nowUtc, prepMinutes, initialTransit, resolvedDeliverySlot, todaySchedule, allSchedules)
+              : (isEarlyMorningBefore8AM
+                  ? calculateNextDay9AM(nowUtc, false, allSchedules)
+                  : calculateTargetDeliveryTime(nowUtc, prepMinutes, initialTransit, resolvedDeliverySlot, todaySchedule, allSchedules))));
     const targetDelivery = targetDeliveryDateObj.toISOString();
 
     // IST date string (YYYY-MM-DD) for date filtering in store admin

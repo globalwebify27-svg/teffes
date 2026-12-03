@@ -65,20 +65,108 @@ function isAfter8PM(date = new Date()) {
   return comp.hours >= 20 || (comp.hours === 19 && comp.minutes >= 59) || comp.hours < 8;
 }
 
+const MONTH_SHORT_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
 /**
- * Calculates next-day (or next available morning) 9:00 AM IST delivery time.
+ * Shifts a YYYY-MM-DD calendar date by `deltaDays` cleanly in UTC.
+ */
+function shiftYmd(ymd, deltaDays) {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+}
+
+/**
+ * Formats 24-hour time string (e.g. '14:00') into 12-hour string ('2:00 PM').
+ */
+function formatTime12Hour(timeStr) {
+  if (!timeStr || typeof timeStr !== 'string') return '';
+  if (/(am|pm)/i.test(timeStr)) return timeStr.trim();
+  const [hStr, mStr] = timeStr.split(':');
+  let h = parseInt(hStr, 10);
+  const m = (mStr || '00').padStart(2, '0');
+  if (Number.isNaN(h)) return timeStr;
+  const ampm = h >= 12 ? 'PM' : 'AM';
+  if (h > 12) h -= 12;
+  if (h === 0) h = 12;
+  return `${h}:${m} ${ampm}`;
+}
+
+/**
+ * Formats YYYY-MM-DD as "DD MMM" (e.g. "07 Dec").
+ */
+function formatShortISTDate(ymd) {
+  if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return ymd || '';
+  const [, m, d] = ymd.split('-').map(Number);
+  return `${String(d).padStart(2, '0')} ${MONTH_SHORT_NAMES[m - 1] || ''}`.trim();
+}
+
+/**
+ * Given a reference date and map of specialSchedules ({ [YYYY-MM-DD]: { mode } }),
+ * finds the next operating (non-closed) IST morning at 9:00 AM starting from
+ * `initialOffsetDays` (0 = today, 1 = tomorrow), plus the contiguous holiday span if any.
+ */
+function getHolidaySpanAndNextOpenDate(date = new Date(), specialSchedules = null, initialOffsetDays = 0) {
+  const todayIST = getTodayISTDateString(date);
+  let cursorIST = shiftYmd(todayIST, initialOffsetDays);
+  let holidayStartIST = null;
+  let holidayEndIST = null;
+
+  if (specialSchedules && typeof specialSchedules === 'object') {
+    for (let i = 0; i < 60; i++) {
+      if (specialSchedules[cursorIST]?.mode === 'closed') {
+        if (!holidayStartIST) holidayStartIST = cursorIST;
+        holidayEndIST = cursorIST;
+        cursorIST = shiftYmd(cursorIST, 1);
+      } else {
+        break;
+      }
+    }
+    // Walk backwards from holidayStartIST to capture multi-day block start when currently mid-holiday
+    if (holidayStartIST) {
+      let prevIST = shiftYmd(holidayStartIST, -1);
+      for (let i = 0; i < 60; i++) {
+        if (specialSchedules[prevIST]?.mode === 'closed') {
+          holidayStartIST = prevIST;
+          prevIST = shiftYmd(prevIST, -1);
+        } else {
+          break;
+        }
+      }
+    }
+  }
+
+  const [y, m, d] = cursorIST.split('-').map(Number);
+  // 9:00:00 AM IST is 03:30:00 UTC
+  const nextOpenDateObj = new Date(Date.UTC(y, m - 1, d, 3, 30, 0, 0));
+
+  return {
+    todayIST,
+    tomorrowIST: shiftYmd(todayIST, 1),
+    nextOpenDateIST: cursorIST,
+    nextOpenDateObj,
+    isHolidayAffected: Boolean(holidayStartIST),
+    isMultiDayHoliday: Boolean(holidayStartIST && holidayEndIST && holidayStartIST !== holidayEndIST),
+    holidayStartIST,
+    holidayEndIST,
+  };
+}
+
+/**
+ * Calculates next-day (or next available open morning after holidays) 9:00 AM IST delivery time.
  * Pure UTC: 9:00 AM IST is 03:30 AM UTC.
  */
-function calculateNextDay9AM(date = new Date(), forceNextDay = false) {
+function calculateNextDay9AM(date = new Date(), forceNextDay = false, specialSchedules = null) {
   const comp = getISTDateComponents(date);
-  let targetYear = comp.year;
-  let targetMonth = comp.month;
-  let targetDate = comp.date;
+  const offsetDays = (forceNextDay || comp.hours >= 8 || (comp.hours === 7 && comp.minutes >= 59)) ? 1 : 0;
 
-  // After 8:00 AM IST or when forceNextDay is true, 9:00 AM is tomorrow morning
-  if (forceNextDay || comp.hours >= 8 || (comp.hours === 7 && comp.minutes >= 59)) {
-    targetDate += 1;
+  if (specialSchedules && typeof specialSchedules === 'object') {
+    return getHolidaySpanAndNextOpenDate(date, specialSchedules, offsetDays).nextOpenDateObj;
   }
+
+  const targetYear = comp.year;
+  const targetMonth = comp.month;
+  const targetDate = comp.date + offsetDays;
 
   // 9:00:00 AM IST is 03:30:00 UTC
   const utcTargetMs = Date.UTC(targetYear, targetMonth, targetDate, 3, 30, 0, 0);
@@ -144,20 +232,20 @@ function calculateSpecialOpenDeliveryTime(openTimeStr, date = new Date()) {
  * Standard delivery target = Placed Time + 90 min (never less than 90 min before rider allotment).
  * Express 60-min slot target = Placed Time + 60 min.
  */
-function calculateTargetDeliveryTime(placedAt = new Date(), prepTimeMinutes = 25, transitMinutes = 15, deliverySlot = '', specialSchedule = null) {
+function calculateTargetDeliveryTime(placedAt = new Date(), prepTimeMinutes = 25, transitMinutes = 15, deliverySlot = '', specialSchedule = null, specialSchedules = null) {
   const slotStr = String(deliverySlot || '').toLowerCase();
 
   // Check special schedule rules if active for today
   if (specialSchedule) {
     if (specialSchedule.mode === 'closed') {
-      return calculateNextDay9AM(placedAt, true);
+      return calculateNextDay9AM(placedAt, true, specialSchedules);
     }
     if ((specialSchedule.mode === 'half_day' || specialSchedule.mode === 'custom_hours') && specialSchedule.closeTime) {
       if (isPastSpecialCloseTime(specialSchedule.closeTime, placedAt)) {
-        return calculateNextDay9AM(placedAt, true);
+        return calculateNextDay9AM(placedAt, true, specialSchedules);
       }
     }
-    if ((specialSchedule.mode === 'late_opening' || specialSchedule.mode === 'custom_hours') && specialSchedule.openTime) {
+    if ((specialSchedule.mode === 'late_opening' || specialSchedule.mode === 'custom_hours') && specialSchedule.openTime && String(specialSchedule.openTime) > '08:00') {
       if (isBeforeSpecialOpenTime(specialSchedule.openTime, placedAt)) {
         return calculateSpecialOpenDeliveryTime(specialSchedule.openTime, placedAt);
       }
@@ -170,10 +258,10 @@ function calculateTargetDeliveryTime(placedAt = new Date(), prepTimeMinutes = 25
   const isEarlyMorningBefore8AM = comp.hours < 8;
 
   if (isNightAfter8PM) {
-    return calculateNextDay9AM(placedAt, true);
+    return calculateNextDay9AM(placedAt, true, specialSchedules);
   }
   if (isEarlyMorningBefore8AM) {
-    return calculateNextDay9AM(placedAt, false);
+    return calculateNextDay9AM(placedAt, false, specialSchedules);
   }
 
   // Daytime (08:00 AM - 07:59 PM):
@@ -258,8 +346,9 @@ function getEtaDetails(order) {
     slotStr.includes('9:00 am');
 
   if (isMorningSlot && (status === 'Pending' || status === 'Cutting')) {
-    // Dynamically calculate whether the scheduled delivery is TODAY or TOMORROW
+    // Dynamically calculate whether the scheduled delivery is TODAY, TOMORROW, or a future open date after holidays
     const todayIST = getTodayISTDateString(new Date());
+    const tomorrowIST = shiftYmd(todayIST, 1);
     let targetDateIST = order.scheduledDeliveryDate || '';
     if (!targetDateIST && order.targetDeliveryTime) {
       targetDateIST = getTodayISTDateString(order.targetDeliveryTime);
@@ -267,22 +356,23 @@ function getEtaDetails(order) {
     if (!targetDateIST && order.createdAt) {
       const placedComp = getISTDateComponents(order.createdAt);
       if (placedComp.hours >= 20 || (placedComp.hours === 19 && placedComp.minutes >= 59)) {
-        // Placed at night -> delivery tomorrow
         const placedDate = new Date(order.createdAt);
         const nextDay = new Date(placedDate.getTime() + 24 * 60 * 60 * 1000);
         targetDateIST = getTodayISTDateString(nextDay);
       } else {
-        // Placed early morning or during day -> delivery today
         targetDateIST = getTodayISTDateString(order.createdAt);
       }
     }
 
     const isToday = !targetDateIST || targetDateIST <= todayIST;
-    const dayLabel = isToday ? 'Today' : 'Tomorrow';
+    const isTomorrow = !isToday && targetDateIST === tomorrowIST;
+    const dayLabel = isToday ? 'Today' : (isTomorrow ? 'Tomorrow' : formatShortISTDate(targetDateIST));
 
     const nextDaySub = status === 'Cutting'
       ? 'Teffes store team is preparing fresh cuts'
-      : `Teffes store opens at 8:00 AM • Order will be prepared & delivered ${isToday ? 'today' : 'tomorrow'} by 9:00 AM`;
+      : (isToday || isTomorrow)
+        ? `Teffes store opens at 8:00 AM • Order will be prepared & delivered ${isToday ? 'today' : 'tomorrow'} by 9:00 AM`
+        : `Store opens on ${dayLabel} at 8:00 AM • Order will be prepared & delivered on ${dayLabel} by 9:00 AM`;
 
     return {
       stage: isToday ? 'SCHEDULED_SAME_DAY' : 'SCHEDULED_NEXT_DAY',
@@ -331,4 +421,8 @@ module.exports = {
   isPastSpecialCloseTime,
   isBeforeSpecialOpenTime,
   calculateSpecialOpenDeliveryTime,
+  getHolidaySpanAndNextOpenDate,
+  formatShortISTDate,
+  formatTime12Hour,
+  shiftYmd,
 };

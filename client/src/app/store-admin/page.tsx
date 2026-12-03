@@ -22,6 +22,7 @@ import api from "@/lib/api";
 import { toast } from "@/lib/toast";
 import { getSocket } from "@/lib/socket";
 import { orderAlarm } from "@/lib/orderAlarm";
+import { formatOrderDeliverySlotDisplay, getRelativeMorningDeliveryLabel } from "@/lib/deliverySlotDisplay";
 import ThermalKOTModal from "@/components/store-admin/ThermalKOTModal";
 import StoreStatusModal from "@/components/store-admin/StoreStatusModal";
 import ChangePasswordModal from "@/components/common/ChangePasswordModal";
@@ -52,24 +53,12 @@ const TABS = [
 // Helper to extract specific hour slot (e.g., '07:00 AM – 09:00 AM') while omitting generic on-demand labels
 const getSpecificDeliverySlot = (slot?: string, scheduledDeliveryDate?: string, targetDeliveryTime?: string) => {
   if (!slot || typeof slot !== "string") return null;
-  let s = slot.trim();
+  const s = slot.trim();
   const isGeneric = /^\s*(60\s*min|90\s*min|express|standard|home\s*delivery|store\s*pickup|pickup)\b/i.test(s) && !/(am|pm|\d{1,2}:\d{2})/i.test(s);
   if (isGeneric) return null;
   if (/(am|pm|\d{1,2}:\d{2}|\d{1,2}\s*(am|pm)?\s*[-–—to]\s*\d{1,2}\s*(am|pm))/i.test(s)) {
-    // If slot says "Tomorrow" but delivery is scheduled for today in IST:
-    const now = new Date();
-    const ist = new Date(now.getTime() + (5.5 * 60 * 60 * 1000));
-    const todayIST = `${ist.getUTCFullYear()}-${String(ist.getUTCMonth() + 1).padStart(2, '0')}-${String(ist.getUTCDate()).padStart(2, '0')}`;
-    let targetIST = scheduledDeliveryDate || "";
-    if (!targetIST && targetDeliveryTime) {
-      const dt = new Date(targetDeliveryTime);
-      if (!isNaN(dt.getTime())) {
-        const dtIST = new Date(dt.getTime() + (5.5 * 60 * 60 * 1000));
-        targetIST = `${dtIST.getUTCFullYear()}-${String(dtIST.getUTCMonth() + 1).padStart(2, '0')}-${String(dtIST.getUTCDate()).padStart(2, '0')}`;
-      }
-    }
-    if ((!targetIST || targetIST <= todayIST) && /tomorrow/i.test(s)) {
-      s = s.replace(/Next-Day Delivery:\s*Tomorrow/i, "Morning Delivery: Today").replace(/Tomorrow/i, "Today");
+    if (/tomorrow|next-day|^(morning delivery|scheduled delivery):.*09:00\s*am/i.test(s)) {
+      return formatOrderDeliverySlotDisplay({ deliverySlot: s, scheduledDeliveryDate, targetDeliveryTime });
     }
     return s;
   }
@@ -1068,7 +1057,7 @@ function DashboardTab({ setActiveTab }: { setActiveTab: (t: string) => void }) {
               </div>
               <div style={{ textAlign: "right", display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
                 <div style={{ fontWeight: 900, color: "#941717", fontSize: "1rem", fontFamily: "Outfit, sans-serif" }}>₹{o.amount}</div>
-                <div style={{ color: "#73695b", fontSize: "0.75rem", fontWeight: 600 }}>{o.deliverySlot}</div>
+                <div style={{ color: "#73695b", fontSize: "0.75rem", fontWeight: 600 }}>{formatOrderDeliverySlotDisplay(o)}</div>
                 <OrderPriceBreakdownPills order={o} align="right" />
               </div>
               <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px" }}>
@@ -2254,30 +2243,8 @@ function LiveOrdersTab({ onOrderAdvanced, storeData }: { onOrderAdvanced?: (orde
                         );
                         if (!isMorningSlot) return null;
 
-                        const now = new Date();
-                        const ist = new Date(now.getTime() + (5.5 * 60 * 60 * 1000));
-                        const todayIST = `${ist.getUTCFullYear()}-${String(ist.getUTCMonth() + 1).padStart(2, '0')}-${String(ist.getUTCDate()).padStart(2, '0')}`;
-                        let targetIST = o.scheduledDeliveryDate || "";
-                        if (!targetIST && o.targetDeliveryTime) {
-                          const dt = new Date(o.targetDeliveryTime);
-                          if (!isNaN(dt.getTime())) {
-                            const dtIST = new Date(dt.getTime() + (5.5 * 60 * 60 * 1000));
-                            targetIST = `${dtIST.getUTCFullYear()}-${String(dtIST.getUTCMonth() + 1).padStart(2, '0')}-${String(dtIST.getUTCDate()).padStart(2, '0')}`;
-                          }
-                        }
-                        if (!targetIST && o.createdAt) {
-                          const placedD = new Date(o.createdAt);
-                          const placedIST = new Date(placedD.getTime() + (5.5 * 60 * 60 * 1000));
-                          const hour = placedIST.getUTCHours();
-                          const minute = placedIST.getUTCMinutes();
-                          if (hour >= 20 || (hour === 19 && minute >= 59)) {
-                            const nextDay = new Date(placedD.getTime() + 24 * 60 * 60 * 1000 + 5.5 * 60 * 60 * 1000);
-                            targetIST = `${nextDay.getUTCFullYear()}-${String(nextDay.getUTCMonth() + 1).padStart(2, '0')}-${String(nextDay.getUTCDate()).padStart(2, '0')}`;
-                          } else {
-                            targetIST = `${placedIST.getUTCFullYear()}-${String(placedIST.getUTCMonth() + 1).padStart(2, '0')}-${String(placedIST.getUTCDate()).padStart(2, '0')}`;
-                          }
-                        }
-                        const isToday = !targetIST || targetIST <= todayIST;
+                        const dayLabel = getRelativeMorningDeliveryLabel(o);
+                        const isToday = dayLabel === "Today";
                         return (
                           <span style={{
                             background: isToday ? "#ecfdf5" : "#fef3c7",
@@ -2293,7 +2260,7 @@ function LiveOrdersTab({ onOrderAdvanced, storeData }: { onOrderAdvanced?: (orde
                             whiteSpace: "nowrap",
                           }}>
                             <span className="material-symbols-outlined text-[12px]">{isToday ? "wb_twilight" : "wb_sunny"}</span>
-                            Deliver {isToday ? "Today" : "Tomorrow"} by 9:00 AM
+                            Deliver {dayLabel} by 9:00 AM
                           </span>
                         );
                       })()}
@@ -2525,7 +2492,7 @@ function LiveOrdersTab({ onOrderAdvanced, storeData }: { onOrderAdvanced?: (orde
                   </div>
                   <div style={{ textAlign: "right", display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
                     <div style={{ fontWeight: 900, color: "#941717", fontSize: "1.15rem", fontFamily: "Outfit, sans-serif" }}>₹{o.amount}</div>
-                    <div style={{ color: "#73695b", fontSize: "0.75rem", fontWeight: 600 }}>{o.deliverySlot}</div>
+                    <div style={{ color: "#73695b", fontSize: "0.75rem", fontWeight: 600 }}>{formatOrderDeliverySlotDisplay(o)}</div>
                     <OrderPriceBreakdownPills order={o} align="right" />
                   </div>
                 </div>

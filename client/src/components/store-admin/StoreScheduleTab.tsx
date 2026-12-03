@@ -14,6 +14,25 @@ interface SpecialSchedule {
   updatedBy?: string;
 }
 
+interface HolidayConflictOrder {
+  orderId: string;
+  customerName: string;
+  amount: number;
+  status: string;
+  scheduledDeliveryDate: string;
+  deliverySlot?: string;
+  reopeningDateIST: string;
+  reopeningShortDate: string;
+}
+
+interface HolidayOrderConflict {
+  count: number;
+  reopeningDateIST: string;
+  reopeningShortDate: string;
+  affectedOrders: HolidayConflictOrder[];
+  warningMessage: string;
+}
+
 interface StoreScheduleTabProps {
   storeId?: string;
   storeName?: string;
@@ -25,8 +44,10 @@ export default function StoreScheduleTab({
 }: StoreScheduleTabProps) {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSaving, setIsSaving] = useState<boolean>(false);
+  const [isShiftingOrders, setIsShiftingOrders] = useState<boolean>(false);
   const [deletingDate, setDeletingDate] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string>("");
+  const [holidayConflict, setHolidayConflict] = useState<HolidayOrderConflict | null>(null);
 
   const [normalTimings, setNormalTimings] = useState<string>("08:00 AM - 08:00 PM");
   const [todayIST, setTodayIST] = useState<string>("");
@@ -86,6 +107,7 @@ export default function StoreScheduleTab({
         setTodayIST(res.data.todayIST || "");
         setTodaySchedule(res.data.todaySchedule || null);
         setUpcomingSchedules(res.data.upcomingSchedules || []);
+        setHolidayConflict(res.data.holidayOrderConflict || null);
 
         if (!targetDate) {
           setTargetDate(res.data.todayIST || "");
@@ -200,12 +222,18 @@ export default function StoreScheduleTab({
 
       const res = await api.post("/store-admin/schedule", payload);
       if (res.data?.success) {
-        toast.success(
-          res.data.message || (dateSelectionType === "range"
-            ? `Operating schedule saved for ${rangeDays.length} days!`
-            : `Operating schedule for ${targetDate} saved successfully!`),
-          "Schedule Updated"
-        );
+        const conflict = (res.data.holidayOrderConflict || null) as HolidayOrderConflict | null;
+        setHolidayConflict(conflict);
+        if (conflict && conflict.count > 0) {
+          toast.warning(conflict.warningMessage, "Existing Orders on Holiday");
+        } else {
+          toast.success(
+            res.data.message || (dateSelectionType === "range"
+              ? `Operating schedule saved for ${rangeDays.length} days!`
+              : `Operating schedule for ${targetDate} saved successfully!`),
+            "Schedule Updated"
+          );
+        }
         handleResetForm();
         await fetchSchedules();
       }
@@ -216,6 +244,27 @@ export default function StoreScheduleTab({
       toast.error(msg, "Schedule Conflict");
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  // Shift active holiday-conflicted orders to the store opening date
+  const handleShiftHolidayOrders = async () => {
+    if (!holidayConflict || holidayConflict.count === 0) return;
+    try {
+      setIsShiftingOrders(true);
+      const res = await api.post("/store-admin/schedule/shift-holiday-orders", { storeId });
+      if (res.data?.success) {
+        toast.success(
+          res.data.message || `Shifted ${res.data.shiftedCount} order(s) to ${holidayConflict.reopeningShortDate} by 09:00 AM.`,
+          "Orders Shifted"
+        );
+        await fetchSchedules();
+      }
+    } catch (err: unknown) {
+      const error = err as { response?: { data?: { message?: string } } };
+      toast.error(error.response?.data?.message || "Failed to shift holiday orders");
+    } finally {
+      setIsShiftingOrders(false);
     }
   };
 
@@ -347,6 +396,53 @@ export default function StoreScheduleTab({
           </div>
         </div>
       </div>
+
+      {/* ─── ACTIVE ORDERS DURING HOLIDAY WARNING BANNER ─── */}
+      {holidayConflict && holidayConflict.count > 0 && (
+        <div className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-4 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0 mt-0.5">
+              <span className="material-symbols-outlined text-[20px]">warning</span>
+            </div>
+            <div>
+              <h3 className="text-sm font-black text-amber-950">
+                Action Required: {holidayConflict.count} Active Order(s) Scheduled During Holiday
+              </h3>
+              <p className="text-xs text-amber-900 mt-1 leading-relaxed">
+                These orders were placed before the holiday was marked. Please{" "}
+                <strong>either cancel the order(s) in Live Orders</strong> or{" "}
+                <strong>shift them to the store opening date ({holidayConflict.reopeningShortDate} at 09:00 AM)</strong>.
+              </p>
+              <div className="flex flex-wrap gap-1.5 mt-2">
+                {holidayConflict.affectedOrders.map((ord) => (
+                  <span
+                    key={ord.orderId}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-amber-300 text-[11px] font-bold text-amber-950"
+                  >
+                    <span>#{ord.orderId}</span>
+                    <span className="text-amber-700 font-medium">&bull; {ord.customerName} ({ord.scheduledDeliveryDate})</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={isShiftingOrders}
+              onClick={handleShiftHolidayOrders}
+              className="px-4 py-2 rounded-xl bg-[#941717] hover:bg-[#7a1313] text-white text-xs font-extrabold shadow-xs transition-all cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+            >
+              <span className="material-symbols-outlined text-[16px]">event_repeat</span>
+              <span>
+                {isShiftingOrders
+                  ? "Shifting..."
+                  : `Shift ${holidayConflict.count} Order(s) to ${holidayConflict.reopeningShortDate} (9 AM)`}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ─── 2. TWO-COLUMN LAYOUT: CONFIGURATION FORM & UPCOMING SCHEDULES ─── */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">

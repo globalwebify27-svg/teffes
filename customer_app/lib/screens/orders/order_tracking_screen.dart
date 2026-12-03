@@ -10,6 +10,7 @@ import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_dimensions.dart';
 import '../../core/network/api_client.dart';
 import '../../core/utils/currency_formatter.dart';
+import '../../core/utils/delivery_slot_display.dart';
 import '../../models/order_model.dart';
 import '../../providers/auth_provider.dart';
 
@@ -704,33 +705,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> with SingleTi
   }
 
   bool _isScheduledDeliveryToday(OrderModel order) {
-    final now = DateTime.now();
-    final todayStr = "${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}";
-
-    if (order.scheduledDeliveryDate != null && order.scheduledDeliveryDate!.isNotEmpty) {
-      return order.scheduledDeliveryDate!.compareTo(todayStr) <= 0;
-    }
-    if (order.targetDeliveryTime != null) {
-      final dt = DateTime.tryParse(order.targetDeliveryTime!);
-      if (dt != null) {
-        final localDt = dt.toLocal();
-        final dtStr = "${localDt.year}-${localDt.month.toString().padLeft(2, '0')}-${localDt.day.toString().padLeft(2, '0')}";
-        return dtStr.compareTo(todayStr) <= 0;
-      }
-    }
-    final placed = DateTime.tryParse(order.placedAt);
-    if (placed != null) {
-      final localPlaced = placed.toLocal();
-      if (localPlaced.hour >= 20 || (localPlaced.hour == 19 && localPlaced.minute >= 59)) {
-        final nextDay = localPlaced.add(const Duration(days: 1));
-        final nextDayStr = "${nextDay.year}-${nextDay.month.toString().padLeft(2, '0')}-${nextDay.day.toString().padLeft(2, '0')}";
-        return nextDayStr.compareTo(todayStr) <= 0;
-      } else {
-        final placedStr = "${localPlaced.year}-${localPlaced.month.toString().padLeft(2, '0')}-${localPlaced.day.toString().padLeft(2, '0')}";
-        return placedStr.compareTo(todayStr) <= 0;
-      }
-    }
-    return true;
+    return DeliverySlotDisplay.getRelativeMorningLabel(order) == 'Today';
   }
 
   Map<String, String> _getEtaDisplayInfo(OrderModel order) {
@@ -797,22 +772,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> with SingleTi
       };
     }
 
-    if (status == 'Ready') {
-      return {
-        'badge': 'FRESH MEAT CUT & PACKED',
-        'title': 'Packed & Sealed Fresh',
-        'sub': 'Package ready for rider pickup',
-      };
-    } else if (status == 'Cutting') {
-      return {
-        'badge': 'ORDER CONFIRMED',
-        'title': 'Order Confirmed & Preparing',
-        'sub': 'Teffes store team is preparing fresh cuts',
-      };
-    }
-
-    // Pending: Check if user booked a specific hour slot or next-day scheduled
-    String slotInfo = '';
+    String customSlotInfo = '';
     final slot = order.deliverySlot;
     final isMorningSlot = slot != null && (
       slot.toLowerCase().contains('tomorrow') ||
@@ -822,10 +782,41 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> with SingleTi
       order.etaStage == 'SCHEDULED_NEXT_DAY' ||
       order.etaStage == 'SCHEDULED_SAME_DAY'
     );
+    if (slot != null && slot.isNotEmpty && !isMorningSlot) {
+      final s = slot.toLowerCase();
+      final isGeneric = (s.contains('min express') || s.contains('min delivery') || s == 'delivery' || s == 'pickup' || s == 'standard') && !s.contains('am') && !s.contains('pm');
+      if (!isGeneric && (s.contains('am') || s.contains('pm') || RegExp(r'\d{1,2}:\d{2}').hasMatch(s))) {
+        customSlotInfo = DeliverySlotDisplay.formatOrderDeliverySlot(order);
+      }
+    }
 
+    if (status == 'Ready') {
+      final String readySub = isMorningSlot
+          ? 'Scheduled: ${DeliverySlotDisplay.getRelativeMorningLabel(order)} by 09:00 AM • Ready for rider'
+          : customSlotInfo.isNotEmpty
+              ? 'Slot: $customSlotInfo • Package ready for rider'
+              : 'Package ready for rider pickup';
+      return {
+        'badge': 'FRESH MEAT CUT & PACKED',
+        'title': 'Packed & Sealed Fresh',
+        'sub': readySub,
+      };
+    } else if (status == 'Cutting') {
+      final String cuttingSub = isMorningSlot
+          ? 'Scheduled: ${DeliverySlotDisplay.getRelativeMorningLabel(order)} by 09:00 AM • Preparing cuts'
+          : customSlotInfo.isNotEmpty
+              ? 'Slot: $customSlotInfo • Preparing fresh cuts'
+              : 'Teffes store team is preparing fresh cuts';
+      return {
+        'badge': 'ORDER CONFIRMED',
+        'title': 'Order Confirmed & Preparing',
+        'sub': cuttingSub,
+      };
+    }
+
+    // Pending: Check if user booked a specific hour slot or next-day scheduled
     if (isMorningSlot) {
-      final isToday = _isScheduledDeliveryToday(order);
-      final dayLabel = isToday ? 'Today' : 'Tomorrow';
+      final dayLabel = DeliverySlotDisplay.getRelativeMorningLabel(order);
       return {
         'badge': 'SCHEDULED DELIVERY',
         'title': 'Deliver $dayLabel by 9:00 AM',
@@ -833,21 +824,9 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> with SingleTi
       };
     }
 
-    if (slot != null && slot.isNotEmpty) {
-      final s = slot.toLowerCase();
-      final isGeneric = (s.contains('min express') || s.contains('min delivery') || s == 'delivery' || s == 'pickup' || s == 'standard') && !s.contains('am') && !s.contains('pm');
-      if (!isGeneric && (s.contains('am') || s.contains('pm') || RegExp(r'\d{1,2}:\d{2}').hasMatch(s))) {
-        slotInfo = slot;
-        if (_isScheduledDeliveryToday(order)) {
-          slotInfo = slotInfo.replaceAll(RegExp(r'Next-Day Delivery:\s*Tomorrow', caseSensitive: false), 'Morning Delivery: Today')
-                             .replaceAll(RegExp(r'Tomorrow', caseSensitive: false), 'Today');
-        }
-      }
-    }
-
     return {
       'badge': 'ORDER PLACED',
-      'title': slotInfo.isNotEmpty ? 'Delivery Slot: $slotInfo' : 'Order Placed at Teffes',
+      'title': customSlotInfo.isNotEmpty ? 'Delivery Slot: $customSlotInfo' : 'Order Placed at Teffes',
       'sub': 'Awaiting store confirmation & preparation at ${order.storeName ?? "Teffes Store"}',
     };
   }
@@ -1407,10 +1386,18 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> with SingleTi
                                 status == 'Cutting'
                                     ? 'Fresh meat is being cut cleanly on a sanitized block. Once packed, a delivery partner will be assigned and live tracking will start.'
                                     : (order.deliverySlot?.toLowerCase().contains('tomorrow') == true ||
-                                       order.deliverySlot?.toLowerCase().contains('09:00 am') == true ||
-                                       order.etaStage == 'SCHEDULED_NEXT_DAY' ||
-                                       order.etaStage == 'SCHEDULED_SAME_DAY')
-                                        ? 'Your order is placed. Teffes store team will prepare fresh cuts ${_isScheduledDeliveryToday(order) ? "today" : "tomorrow"} morning by 9:00 AM.'
+                                        order.deliverySlot?.toLowerCase().contains('09:00 am') == true ||
+                                        order.etaStage == 'SCHEDULED_NEXT_DAY' ||
+                                        order.etaStage == 'SCHEDULED_SAME_DAY')
+                                         ? (() {
+                                             final lbl = DeliverySlotDisplay.getRelativeMorningLabel(order);
+                                             final whenStr = lbl == 'Today'
+                                                 ? 'today morning'
+                                                 : lbl == 'Tomorrow'
+                                                     ? 'tomorrow morning'
+                                                     : 'on $lbl morning';
+                                             return 'Your order is placed. Teffes store team will prepare fresh cuts $whenStr by 9:00 AM.';
+                                           })()
                                         : 'Your order is placed at the store. Teffes store team will review and confirm shortly before cutting begins.',
                                 style: const TextStyle(fontSize: 11.5, color: Color(0xFF475569), height: 1.35),
                               ),

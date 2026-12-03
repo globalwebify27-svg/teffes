@@ -25,6 +25,7 @@ const {
   updateStoreStatus,
   getStoreSchedules,
   setStoreSchedule,
+  shiftHolidayOrders,
   removeStoreSchedule,
   getStoreRemittances,
   confirmRemittance,
@@ -51,6 +52,7 @@ router.patch('/store-status', updateStoreStatus);
 // Operating Schedule & Special Hours (Half-Day, Late Opening, Custom Dates)
 router.get('/schedule', getStoreSchedules);
 router.post('/schedule', setStoreSchedule);
+router.post('/schedule/shift-holiday-orders', shiftHolidayOrders);
 router.delete('/schedule/:date', removeStoreSchedule);
 
 // 1. Dashboard
