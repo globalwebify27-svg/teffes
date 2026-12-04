@@ -186,20 +186,21 @@ const resolveStoreAndRecipient = async (order) => {
   const wsSettings = store?.whatsappSettings || {};
   const enabled = wsSettings.enabled !== false;
 
-  // Resolve Store Manager display name
+  // Resolve Store Manager display name (prefer active assigned Store Admin user, fallback to store.admin)
   let managerName = '';
   if (order?.createdByType === 'self_store_admin' && order?.createdByAdminName) {
     managerName = order.createdByAdminName;
-  } else if (store?.admin && store.admin.trim() && store.admin.trim() !== '—') {
-    managerName = store.admin.trim();
   } else {
     try {
       const admins = await queryDocs('users', (ref) => ref.where('role', '==', 'storeadmin'));
       const matched = (admins || []).find(
         (a) => a.isActive !== false && (a.storeId === effectiveStoreId || a.storeId === rawStoreId)
       );
-      if (matched?.name) managerName = matched.name;
+      if (matched?.name) managerName = matched.name.trim();
     } catch (_) {}
+    if (!managerName && store?.admin && store.admin.trim() && store.admin.trim() !== '—') {
+      managerName = store.admin.trim();
+    }
   }
   if (!managerName) {
     managerName = store?.name || order?.storeName || 'Store Manager';

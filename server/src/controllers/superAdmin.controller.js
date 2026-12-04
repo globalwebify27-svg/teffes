@@ -213,8 +213,28 @@ const getPlatformDashboard = async (req, res, next) => {
  */
 const getStores = async (req, res, next) => {
   try {
-    const stores = await getAllStores();
-    res.status(200).json({ success: true, count: stores.length, stores });
+    const [stores, admins] = await Promise.all([
+      getAllStores(),
+      queryDocs('users', (ref) => ref.where('role', '==', 'storeadmin')).catch(() => []),
+    ]);
+    const activeAdminByStore = new Map();
+    for (const a of admins || []) {
+      if (a.isActive !== false && a.storeId && !activeAdminByStore.has(a.storeId)) {
+        activeAdminByStore.set(a.storeId, a);
+      }
+    }
+    const syncedStores = stores.map((s) => {
+      const assigned = activeAdminByStore.get(s.storeId || s.id);
+      if (assigned?.name) {
+        return {
+          ...s,
+          admin: assigned.name,
+          adminEmail: assigned.email || s.adminEmail || '',
+        };
+      }
+      return s;
+    });
+    res.status(200).json({ success: true, count: syncedStores.length, stores: syncedStores });
   } catch (error) {
     next(error);
   }
@@ -338,6 +358,17 @@ const createStoreAdmin = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Store not found' });
     }
 
+    const existingStoreAdmins = await queryDocs('users', (ref) => ref.where('role', '==', 'storeadmin'));
+    const conflictAdmin = (existingStoreAdmins || []).find(
+      (a) => a.isActive !== false && a.storeId === (store.storeId || cleanStoreId)
+    );
+    if (conflictAdmin) {
+      return res.status(400).json({
+        success: false,
+        message: `${store.name || cleanStoreId} already has an active Store Admin (${conflictAdmin.name}). Edit or remove that admin first.`,
+      });
+    }
+
     const emailClean = email.toLowerCase().trim();
     const existingByEmail = await queryDocs('users', (ref) => ref.where('email', '==', emailClean).limit(1));
     if (existingByEmail.length > 0) {
@@ -409,10 +440,31 @@ const updateStoreAdmin = async (req, res, next) => {
     if (email) updates.email = email.toLowerCase().trim();
     if (phone) updates.phone = phone.trim();
     if (typeof isActive !== 'undefined') updates.isActive = Boolean(isActive);
-    if (storeId) {
-      updates.storeId = storeId.trim();
-      const s = await getStoreById(storeId.trim());
-      if (s) updates.storeName = s.name;
+
+    const previousStoreId = user.storeId ? String(user.storeId).trim() : '';
+    let targetStoreId = previousStoreId;
+
+    if (storeId && storeId.trim()) {
+      const cleanNewStoreId = storeId.trim();
+      const s = await getStoreById(cleanNewStoreId);
+      if (!s) {
+        return res.status(404).json({ success: false, message: 'Target store not found' });
+      }
+      targetStoreId = s.storeId || cleanNewStoreId;
+      if (targetStoreId !== previousStoreId) {
+        const existingAdmins = await queryDocs('users', (ref) => ref.where('role', '==', 'storeadmin'));
+        const conflict = (existingAdmins || []).find(
+          (a) => String(a.id || a._id) !== String(id) && a.isActive !== false && a.storeId === targetStoreId
+        );
+        if (conflict) {
+          return res.status(400).json({
+            success: false,
+            message: `${s.name || targetStoreId} already has an active Store Admin (${conflict.name}).`,
+          });
+        }
+      }
+      updates.storeId = targetStoreId;
+      updates.storeName = s.name;
     }
     if (password && password.trim()) {
       updates.password = await bcrypt.hash(password.trim(), 10);
@@ -420,6 +472,23 @@ const updateStoreAdmin = async (req, res, next) => {
     updates.updatedAt = new Date().toISOString();
 
     const updated = await updateDoc('users', id, updates);
+
+    // Keep store document's admin display fields synced with its Store Admin account
+    try {
+      if (previousStoreId && targetStoreId && previousStoreId !== targetStoreId) {
+        await updateStoreFS(previousStoreId, { admin: '—', adminEmail: '' });
+      }
+      if (targetStoreId) {
+        if (updated.isActive === false) {
+          await updateStoreFS(targetStoreId, { admin: '—', adminEmail: '' });
+        } else {
+          await updateStoreFS(targetStoreId, {
+            admin: updated.name,
+            adminEmail: updated.email || '',
+          });
+        }
+      }
+    } catch (_) {}
 
     const safeUser = { ...updated };
     delete safeUser.password;
