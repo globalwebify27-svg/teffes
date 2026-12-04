@@ -15,12 +15,36 @@ class LocationProvider with ChangeNotifier {
   bool _isLoading = false;
   bool _isGpsDetected = false;
   bool _hasPromptedPermission = false;
+  String? _lastGpsErrorCode;
 
   AddressModel? get selectedAddress => _selectedAddress;
   List<AddressModel> get savedAddresses => _savedAddresses;
   bool get isLoading => _isLoading;
   bool get isGpsDetected => _isGpsDetected;
   bool get hasPromptedPermission => _hasPromptedPermission;
+  String? get lastGpsErrorCode => _lastGpsErrorCode;
+
+  String? get lastGpsErrorMessage {
+    switch (_lastGpsErrorCode) {
+      case 'permission_denied':
+        return 'Location permission denied. Please allow location access to detect your address.';
+      case 'permission_denied_forever':
+        return 'Location permission is blocked in Settings. Tap Settings to enable it.';
+      case 'service_disabled':
+        return 'Device GPS is turned off. Please turn on Location to detect your address.';
+      case 'unavailable':
+        return 'Could not get GPS fix right now. Please select or type your address.';
+      default:
+        return null;
+    }
+  }
+
+  Future<bool> openRelevantLocationSettings() {
+    if (_lastGpsErrorCode == 'permission_denied_forever') {
+      return Geolocator.openAppSettings();
+    }
+    return Geolocator.openLocationSettings();
+  }
   bool get hasSelectedAddress => _selectedAddress != null;
   double? get latitude => _selectedAddress?.latitude;
   double? get longitude => _selectedAddress?.longitude;
@@ -181,25 +205,21 @@ class LocationProvider with ChangeNotifier {
     } catch (_) {}
   }
 
-  /// Real GPS location detection: queries device GPS, requests permission, and reverse-geocodes locality
+  /// Real GPS location detection: requests app permission, triggers Android's native
+  /// "Turn on device location" dialog when user-triggered, and reverse-geocodes locality.
   Future<bool> detectGpsLocation({bool userTriggered = false}) async {
     _isLoading = true;
+    _lastGpsErrorCode = null;
     markPermissionPrompted();
+    notifyListeners();
 
     try {
-      bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
-      if (!serviceEnabled) {
-        // Location service disabled on device - do not invent fake address
-        _isLoading = false;
-        notifyListeners();
-        return false;
-      }
-
+      // 1. Check/request app location permission first ("While using the app / Only this time / Don't allow")
       LocationPermission permission = await Geolocator.checkPermission();
       if (permission == LocationPermission.denied) {
         permission = await Geolocator.requestPermission();
         if (permission == LocationPermission.denied) {
-          // Permission denied by user - do not invent fake address
+          _lastGpsErrorCode = 'permission_denied';
           _isLoading = false;
           notifyListeners();
           return false;
@@ -207,26 +227,58 @@ class LocationProvider with ChangeNotifier {
       }
 
       if (permission == LocationPermission.deniedForever) {
-        // Permission permanently denied - do not invent fake address
+        _lastGpsErrorCode = 'permission_denied_forever';
         _isLoading = false;
         notifyListeners();
         return false;
       }
 
-      // Fetch position with high accuracy
+      // 2. Check/resolve device GPS status:
+      // On Android with userTriggered=true, calling getCurrentPosition() invokes Google Play Services'
+      // native one-tap "To continue, turn on device location" dialog when GPS is turned off.
+      final isAndroidNative = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+      if (!userTriggered || !isAndroidNative) {
+        final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+        if (!serviceEnabled) {
+          _lastGpsErrorCode = 'service_disabled';
+          _isLoading = false;
+          notifyListeners();
+          return false;
+        }
+      }
+
+      // 3. Fetch position with high accuracy
       Position? position;
       try {
         position = await Geolocator.getCurrentPosition(
-          locationSettings: const LocationSettings(
+          locationSettings: LocationSettings(
             accuracy: LocationAccuracy.high,
-            timeLimit: Duration(seconds: 10),
+            timeLimit: Duration(seconds: userTriggered ? 15 : 10),
           ),
         );
+      } on LocationServiceDisabledException {
+        _lastGpsErrorCode = 'service_disabled';
+        _isLoading = false;
+        notifyListeners();
+        return false;
+      } on PermissionDeniedException {
+        _lastGpsErrorCode = 'permission_denied';
+        _isLoading = false;
+        notifyListeners();
+        return false;
       } catch (_) {
+        final serviceEnabledNow = await Geolocator.isLocationServiceEnabled();
+        if (!serviceEnabledNow) {
+          _lastGpsErrorCode = 'service_disabled';
+          _isLoading = false;
+          notifyListeners();
+          return false;
+        }
         position = await Geolocator.getLastKnownPosition();
       }
 
       if (position == null) {
+        _lastGpsErrorCode ??= 'unavailable';
         _isLoading = false;
         notifyListeners();
         return false;

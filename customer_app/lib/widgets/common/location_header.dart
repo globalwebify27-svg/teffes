@@ -299,15 +299,25 @@ class LocationPickerModal extends StatelessWidget {
                   if (nav.canPop()) {
                     nav.pop();
                   }
+                  final canOpenSettings =
+                      locationProvider.lastGpsErrorCode == 'service_disabled' ||
+                      locationProvider.lastGpsErrorCode == 'permission_denied_forever';
                   messenger.showSnackBar(
                     SnackBar(
                       content: Text(
                         success
                             ? 'Location set to ${locationProvider.activeLabel}'
-                            : 'Set to ${locationProvider.activeLabel}',
+                            : (locationProvider.lastGpsErrorMessage ?? 'Could not detect GPS location'),
                       ),
+                      action: (!success && canOpenSettings)
+                          ? SnackBarAction(
+                              label: 'Settings',
+                              textColor: Colors.amberAccent,
+                              onPressed: () => locationProvider.openRelevantLocationSettings(),
+                            )
+                          : null,
                       behavior: SnackBarBehavior.floating,
-                      duration: const Duration(seconds: 2),
+                      duration: Duration(seconds: success ? 2 : 4),
                     ),
                   );
                 },
@@ -584,14 +594,35 @@ Future<void> showInitialLocationPrompt(BuildContext context, LocationProvider lo
                                     ),
                                   );
                                 } else {
+                                  if (context.mounted && locationProvider.lastGpsErrorMessage != null) {
+                                    final canOpenSettings =
+                                        locationProvider.lastGpsErrorCode == 'service_disabled' ||
+                                        locationProvider.lastGpsErrorCode == 'permission_denied_forever';
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(locationProvider.lastGpsErrorMessage!),
+                                        action: canOpenSettings
+                                            ? SnackBarAction(
+                                                label: 'Settings',
+                                                textColor: Colors.amberAccent,
+                                                onPressed: () => locationProvider.openRelevantLocationSettings(),
+                                              )
+                                            : null,
+                                        behavior: SnackBarBehavior.floating,
+                                        duration: const Duration(seconds: 4),
+                                      ),
+                                    );
+                                  }
                                   // If GPS denied or unavailable, immediately open manual search/pincode picker so user is never stuck
-                                  showModalBottomSheet(
-                                    context: context,
-                                    isScrollControlled: true,
-                                    useSafeArea: true,
-                                    backgroundColor: Colors.transparent,
-                                    builder: (_) => const LocationPickerModal(),
-                                  );
+                                  if (context.mounted) {
+                                    showModalBottomSheet(
+                                      context: context,
+                                      isScrollControlled: true,
+                                      useSafeArea: true,
+                                      backgroundColor: Colors.transparent,
+                                      builder: (_) => const LocationPickerModal(),
+                                    );
+                                  }
                                 }
                               }
                             },

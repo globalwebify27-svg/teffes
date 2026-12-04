@@ -828,6 +828,9 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                   Navigator.pop(ctx);
                   final ok = await location.detectGpsLocation(userTriggered: true);
                   _fetchStores();
+                  final canOpenSettings =
+                      location.lastGpsErrorCode == 'service_disabled' ||
+                      location.lastGpsErrorCode == 'permission_denied_forever';
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
@@ -839,14 +842,21 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                               child: Text(
                                 ok
                                     ? 'Location detected: ${location.activeAddressString}'
-                                    : 'Using location: ${location.activeAddressString}',
+                                    : (location.lastGpsErrorMessage ?? 'Could not detect GPS location'),
                               ),
                             ),
                           ],
                         ),
+                        action: (!ok && canOpenSettings)
+                            ? SnackBarAction(
+                                label: 'Settings',
+                                textColor: Colors.amberAccent,
+                                onPressed: () => location.openRelevantLocationSettings(),
+                              )
+                            : null,
                         backgroundColor: AppColors.primaryMaroon,
                         behavior: SnackBarBehavior.floating,
-                        duration: const Duration(seconds: 3),
+                        duration: Duration(seconds: ok ? 3 : 4),
                       ),
                     );
                   }

@@ -268,7 +268,7 @@ const buildTemplateParams = (eventType, order, storeContext = null) => {
   const itemsList = formatItemsParam(order);
   const amount = formatAmountParam(order);
   const paymentMethod = formatPaymentMethodParam(order);
-  const managerName = storeContext?.managerName || sanitizeParam(order?.storeName, 'Store Manager', 60);
+  const storeGreetingName = 'Teffes Store';
 
   switch (eventType) {
     case EVENT_TYPES.ORDER_CONFIRM_CUSTOMER:
@@ -276,16 +276,16 @@ const buildTemplateParams = (eventType, order, storeContext = null) => {
       return [customerName, orderId, itemsList, amount, paymentMethod];
 
     case EVENT_TYPES.ORDER_CONFIRM_STORE:
-      // {{1}}=Store Manager name, {{2}}=Order ID, {{3}}=Customer name, {{4}}=Items list, {{5}}=Total amount, {{6}}=Payment method
-      return [managerName, orderId, customerName, itemsList, amount, paymentMethod];
+      // {{1}}=Static "Teffes Store", {{2}}=Order ID, {{3}}=Customer name, {{4}}=Items list, {{5}}=Total amount, {{6}}=Payment method
+      return [storeGreetingName, orderId, customerName, itemsList, amount, paymentMethod];
 
     case EVENT_TYPES.ORDER_DELIVERED_CUSTOMER:
       // {{1}}=Customer name, {{2}}=Order ID, {{3}}=Order amount
       return [customerName, orderId, amount];
 
     case EVENT_TYPES.ORDER_DELIVERED_STORE:
-      // {{1}}=Store Manager name, {{2}}=Order ID, {{3}}=Customer name, {{4}}=Order amount
-      return [managerName, orderId, customerName, amount];
+      // {{1}}=Static "Teffes Store", {{2}}=Order ID, {{3}}=Customer name, {{4}}=Order amount
+      return [storeGreetingName, orderId, customerName, amount];
 
     default:
       throw new Error(`Unsupported WhatsApp eventType: ${eventType}`);
