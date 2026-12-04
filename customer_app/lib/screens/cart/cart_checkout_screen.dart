@@ -239,10 +239,25 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
         : '';
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        context.read<LocationProvider>().fetchAddresses();
+        final location = context.read<LocationProvider>();
+        final prevAddr = location.selectedAddress;
+        if (prevAddr != null) {
+          _fetchStores();
+        }
+        location.fetchAddresses().then((_) {
+          if (!mounted) return;
+          final afterAddr = context.read<LocationProvider>().selectedAddress;
+          final changed = afterAddr?.id != prevAddr?.id ||
+              afterAddr?.latitude != prevAddr?.latitude ||
+              afterAddr?.longitude != prevAddr?.longitude ||
+              afterAddr?.isApproximate != prevAddr?.isApproximate ||
+              _locationVerification?['status'] != 'verified';
+          if (changed) {
+            _fetchStores();
+          }
+        });
         context.read<CartProvider>().fetchCartFromServer();
         context.read<CartProvider>().fetchAvailableCoupons();
-        _fetchStores();
         _fetchCrossSellItems();
         _fetchPaymentSettings();
         _checkAndPromptPincodeIfNeeded();
@@ -371,6 +386,17 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
             .toList();
 
         if (list.isNotEmpty && mounted) {
+          if (locVerif?['status'] == 'verified' &&
+              locVerif?['resolvedLat'] is num &&
+              locVerif?['resolvedLng'] is num &&
+              _fulfillmentType != 'pickup') {
+            location.markSelectedAddressVerified(
+              (locVerif!['resolvedLat'] as num).toDouble(),
+              (locVerif['resolvedLng'] as num).toDouble(),
+              precision: (locVerif['precision'] ?? 'exact').toString(),
+            );
+          }
+
           setState(() {
             _locationVerification = locVerif;
             _stores = list;
@@ -382,11 +408,13 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
 
             final firstAvail = _stores.where((s) => s.isAvailable).isNotEmpty
                 ? _stores.firstWhere((s) => s.isAvailable)
-                : _stores.first;
+                : (_stores.where((s) => s.isInventoryAvailable).isNotEmpty
+                    ? _stores.firstWhere((s) => s.isInventoryAvailable)
+                    : _stores.first);
 
-            final isPickup = _fulfillmentType == 'pickup';
+            final isPickupMode = _fulfillmentType == 'pickup';
 
-            if (!isPickup) {
+            if (!isPickupMode) {
               // In Home Delivery: strictly auto-select nearest suggested store from server
               if (suggestedId != null && _stores.any((s) => s.storeId == suggestedId)) {
                 _selectedStoreId = suggestedId;
@@ -394,12 +422,12 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                 _selectedStoreId = firstAvail.storeId;
               }
             } else {
-              // In Store Pickup: keep user selection if valid and available; otherwise default to suggested
+              // In Store Pickup: keep user selection if valid and in stock; otherwise default to suggested
               final currentSel = _stores.where((s) => s.storeId == _selectedStoreId).isNotEmpty
                   ? _stores.firstWhere((s) => s.storeId == _selectedStoreId)
                   : null;
 
-              if (currentSel == null || !currentSel.isAvailable) {
+              if (currentSel == null || !currentSel.isInventoryAvailable) {
                 if (suggestedId != null && _stores.any((s) => s.storeId == suggestedId)) {
                   _selectedStoreId = suggestedId;
                 } else {
@@ -1269,7 +1297,7 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
       return;
     }
 
-    if (selStore != null && !selStore.isAvailable) {
+    if (selStore != null && !selStore.isInventoryAvailable) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Selected store (${selStore.name}) is currently out of stock for items in your cart. Please choose another store.'),
@@ -2080,7 +2108,7 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                           const SizedBox(height: 10),
                           ..._stores.map((store) {
                             final isSelected = store.storeId == _selectedStoreId;
-                            final isOutOfStock = !store.isAvailable;
+                            final isOutOfStock = !store.isInventoryAvailable;
                             return GestureDetector(
                               onTap: isOutOfStock
                                   ? null
@@ -2509,9 +2537,9 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                   decoration: BoxDecoration(
-                                    color: _selectedStore!.isAvailable ? AppColors.discountGreen.withOpacity(0.12) : Colors.red.withOpacity(0.12),
+                                    color: _selectedStore!.isInventoryAvailable ? AppColors.discountGreen.withOpacity(0.12) : Colors.red.withOpacity(0.12),
                                     borderRadius: BorderRadius.circular(20),
-                                    border: Border.all(color: _selectedStore!.isAvailable ? AppColors.discountGreen.withOpacity(0.3) : Colors.red.withOpacity(0.3)),
+                                    border: Border.all(color: _selectedStore!.isInventoryAvailable ? AppColors.discountGreen.withOpacity(0.3) : Colors.red.withOpacity(0.3)),
                                   ),
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
@@ -2521,16 +2549,16 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                                         height: 6,
                                         decoration: BoxDecoration(
                                           shape: BoxShape.circle,
-                                          color: _selectedStore!.isAvailable ? AppColors.discountGreen : Colors.red,
+                                          color: _selectedStore!.isInventoryAvailable ? AppColors.discountGreen : Colors.red,
                                         ),
                                       ),
                                       const SizedBox(width: 4),
                                       Text(
-                                        _selectedStore!.isAvailable ? 'In Stock • Open' : 'Out of Stock',
+                                        _selectedStore!.isInventoryAvailable ? 'In Stock • Open' : 'Out of Stock',
                                         style: TextStyle(
                                           fontSize: 10.5,
                                           fontWeight: FontWeight.bold,
-                                          color: _selectedStore!.isAvailable ? AppColors.discountGreen : Colors.red.shade700,
+                                          color: _selectedStore!.isInventoryAvailable ? AppColors.discountGreen : Colors.red.shade700,
                                         ),
                                       ),
                                     ],
@@ -3164,8 +3192,8 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                   ),
                   const SizedBox(height: AppDimensions.spaceMd),
 
-                  // 2. Free delivery progress notice (Only for Home Delivery)
-                  if (!isPickup && cart.subtotal < 399)
+                  // 2. Free delivery progress notice (Only when store charges a delivery fee & sets a threshold)
+                  if (!isPickup && !_isLoadingStores && effectiveDeliveryFee > 0 && storeFreeThreshold > 0 && cart.subtotal < storeFreeThreshold)
                     Container(
                       margin: const EdgeInsets.symmetric(horizontal: AppDimensions.spaceMd),
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -3177,12 +3205,14 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                         children: [
                           const Icon(Icons.local_shipping_outlined, size: 16, color: AppColors.deliveryAmber),
                           const SizedBox(width: 8),
-                          Text(
-                            'Add ${CurrencyFormatter.format(399 - cart.subtotal)} more for FREE Delivery!',
-                            style: const TextStyle(
-                              color: AppColors.deliveryAmber,
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w700,
+                          Expanded(
+                            child: Text(
+                              'Add ${CurrencyFormatter.format(storeFreeThreshold - cart.subtotal)} more for FREE Delivery!',
+                              style: const TextStyle(
+                                color: AppColors.deliveryAmber,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
                         ],

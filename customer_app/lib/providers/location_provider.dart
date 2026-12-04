@@ -479,6 +479,38 @@ class LocationProvider with ChangeNotifier {
     notifyListeners();
   }
 
+  void markSelectedAddressVerified(double lat, double lng, {String precision = 'exact'}) {
+    final cur = _selectedAddress;
+    if (cur == null) return;
+    final needsUpdate =
+        cur.latitude == null ||
+        cur.longitude == null ||
+        cur.latitude == 0 ||
+        cur.longitude == 0 ||
+        cur.isApproximate;
+    if (!needsUpdate) return;
+    final healed = AddressModel(
+      id: cur.id,
+      tag: cur.tag,
+      line1: cur.line1,
+      line2: cur.line2,
+      city: cur.city,
+      pincode: cur.pincode,
+      landmark: cur.landmark,
+      latitude: lat,
+      longitude: lng,
+      locationPrecision: precision,
+      isApproximate: false,
+      isDefault: cur.isDefault,
+    );
+    _selectedAddress = healed;
+    _savedAddresses = _savedAddresses
+        .map((a) => a.id == cur.id ? healed : a)
+        .toList();
+    _persistSelectedAddress(healed);
+    notifyListeners();
+  }
+
   // Verified offline fallback pincode coordinates (marked approximate; never treated as exact street address)
   static final Map<String, Map<String, dynamic>> _pincodeCoordinates = {
     // Ranchi Hubs & Localities (verified coordinates)

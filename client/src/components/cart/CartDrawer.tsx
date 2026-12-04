@@ -1545,12 +1545,12 @@ export default function CartDrawer() {
                           <span className="material-symbols-outlined text-primary text-[18px]">location_searching</span>
                           <span>Select Pickup Store nearby you</span>
                         </div>
-                        <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${stores.filter((s) => s.isAvailable !== false).length > 0 ? "text-emerald-700 bg-emerald-50 border-emerald-200/60" : "text-rose-700 bg-rose-50 border-rose-200"}`}>
-                          {stores.filter((s) => s.isAvailable !== false).length} Available
+                        <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${stores.filter((s) => s.isInventoryAvailable !== false).length > 0 ? "text-emerald-700 bg-emerald-50 border-emerald-200/60" : "text-rose-700 bg-rose-50 border-rose-200"}`}>
+                          {stores.filter((s) => s.isInventoryAvailable !== false).length} Available
                         </span>
                       </div>
 
-                      {stores.filter((s) => s.isAvailable !== false).length === 0 && (
+                      {stores.filter((s) => s.isInventoryAvailable !== false).length === 0 && (
                         <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-amber-900 text-xs flex items-start gap-2">
                           <span className="material-symbols-outlined text-amber-700 text-[18px] shrink-0 mt-0.5">storefront</span>
                           <div>
@@ -1564,7 +1564,7 @@ export default function CartDrawer() {
                         {stores.map((store, idx) => {
                           const isSelected = store.storeId === selectedStoreId;
                           const isNearest = idx === 0;
-                          const isOutOfStock = store.isAvailable === false;
+                          const isOutOfStock = store.isInventoryAvailable === false;
 
                           return (
                             <div

@@ -10,6 +10,7 @@ class StoreModel {
   final String timings;
   final String distance;
   final bool isAvailable;
+  final bool isInventoryAvailable;
   final List<String> outOfStockItems;
   final List<String> outOfStockProductIds;
   final double? distanceKm;
@@ -43,6 +44,7 @@ class StoreModel {
     this.timings = '08:00 AM - 08:00 PM',
     this.distance = '',
     this.isAvailable = true,
+    this.isInventoryAvailable = true,
     this.outOfStockItems = const [],
     this.outOfStockProductIds = const [],
     this.distanceKm,
@@ -110,6 +112,7 @@ class StoreModel {
         : '';
 
     final isAvail = json['isAvailable'] == null ? true : (json['isAvailable'] == true);
+    final isInvAvail = json['isInventoryAvailable'] == null ? true : (json['isInventoryAvailable'] == true);
     final outOfStockList = (json['outOfStockItems'] is List)
         ? (json['outOfStockItems'] as List).map((e) => e.toString()).toList()
         : <String>[];
@@ -154,6 +157,7 @@ class StoreModel {
       timings: (json['timings'] ?? '08:00 AM - 08:00 PM').toString(),
       distance: dist,
       isAvailable: isAvail,
+      isInventoryAvailable: isInvAvail,
       outOfStockItems: outOfStockList,
       outOfStockProductIds: outOfStockProdIds,
       distanceKm: distKm,
@@ -190,6 +194,7 @@ class StoreModel {
       'timings': timings,
       'distance': distance,
       'isAvailable': isAvailable,
+      'isInventoryAvailable': isInventoryAvailable,
       'outOfStockItems': outOfStockItems,
       if (distanceKm != null) 'distanceKm': distanceKm,
     };
