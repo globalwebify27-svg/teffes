@@ -304,7 +304,7 @@ const createOrderTransactional = async (orderData = {}) => {
   const expressFee = isExpress ? expressFeeAmount : 0;
   const tipAmount = Math.max(0, Number(tip) || 0);
 
-  return runTransaction(async (transaction) => {
+  const transactionResult = await runTransaction(async (transaction) => {
     // ── Phase A: Reads ────────────────────────────────────────────────────────
 
     // 0. Atomic In-Transaction Idempotency Guard: Prevents concurrent race conditions & duplicate deductions
@@ -630,6 +630,10 @@ const updateOrderStatus = async (orderId, newStatus, actor = null, note = '') =>
   const targetDocId = order.id || order._id || cleanOrderId;
   const previousStatus = order.status;
 
+  if (['Cancelled', 'Rejected', 'Delivered'].includes(previousStatus) && newStatus !== previousStatus) {
+    throw new Error(`Order #${order.orderId || cleanOrderId} is already ${previousStatus} and cannot be moved to ${newStatus}`);
+  }
+
   const now = new Date().toISOString();
   const timeline = Array.isArray(order.timeline) ? [...order.timeline] : [];
   timeline.push({
@@ -733,7 +737,7 @@ const cancelOrderTransactional = async (orderId, reason = 'Order cancelled', act
     throw new Error(`Order "${cleanOrderId}" not found`);
   }
 
-  return runTransaction(async (transaction) => {
+  const cancelResult = await runTransaction(async (transaction) => {
     const orderRef = db.collection(ORDERS_COLLECTION).doc(targetDocId);
     const orderSnap = await transaction.get(orderRef);
     if (!orderSnap.exists) {
@@ -951,11 +955,22 @@ const cancelOrderTransactional = async (orderId, reason = 'Order cancelled', act
       success: true,
       message: 'Order cancelled, inventory restored, and wallet refunded if applicable',
       orderId: orderData.orderId || cleanOrderId,
+      order: {
+        ...orderData,
+        id: targetDocId,
+        _id: targetDocId,
+        orderId: orderData.orderId || cleanOrderId,
+        status: 'Cancelled',
+        isInventoryRestocked: true,
+        cancellationReason: reason,
+        timeline,
+        updatedAt: now,
+      },
     };
   });
 
   if (cancelResult && cancelResult.success) {
-    invalidateStoreOrdersCache(initialSnap.data()?.storeId);
+    invalidateStoreOrdersCache(cancelResult.order?.storeId || initialSnap.data()?.storeId);
   }
 
   return cancelResult;

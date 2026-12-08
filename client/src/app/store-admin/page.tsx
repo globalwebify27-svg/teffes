@@ -1820,6 +1820,7 @@ function LiveOrdersTab({ onOrderAdvanced, storeData }: { onOrderAdvanced?: (orde
       }
     } catch (err: any) {
       toast.error(err.response?.data?.message || "Failed to advance order status", "Order Error");
+      fetchOrders();
     }
   };
 

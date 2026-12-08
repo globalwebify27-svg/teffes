@@ -526,6 +526,15 @@ const updateOrderStatus = async (req, res, next) => {
       }
     }
 
+    // Terminal status guard: Do not allow reviving Cancelled, Rejected, or Delivered orders
+    if (['Cancelled', 'Rejected', 'Delivered'].includes(order.status) && status !== order.status) {
+      return res.status(409).json({
+        success: false,
+        code: 'ORDER_TERMINAL_STATUS',
+        message: `Order #${order.orderId || id} is already ${order.status} and cannot be moved to ${status}.`,
+      });
+    }
+
     // Safeguard: Delivery orders cannot be marked Out for Delivery without an assigned rider
     if (status === 'Out for Delivery' && order.fulfillmentType !== 'pickup' && !order.pickupMode) {
       const hasRider = Boolean(order.rider?.riderId || (order.rider?.name && order.rider.name.trim().length > 0));
@@ -2322,6 +2331,15 @@ const assignRiderToOrder = async (req, res, next) => {
           message: 'Forbidden: Store Admin can only update orders belonging to their own store.',
         });
       }
+    }
+
+    // Terminal status guard: Do not allow assigning rider to Cancelled, Rejected, or Delivered orders
+    if (['Cancelled', 'Rejected', 'Delivered'].includes(order.status)) {
+      return res.status(409).json({
+        success: false,
+        code: 'ORDER_TERMINAL_STATUS',
+        message: `Order #${order.orderId || id} is already ${order.status} and cannot be assigned to a rider.`,
+      });
     }
 
     const storeId = getEffectiveStoreId(req);

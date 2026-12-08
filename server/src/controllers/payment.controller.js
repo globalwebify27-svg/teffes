@@ -13,6 +13,7 @@ const {
 } = require('../lib/firestore');
 const notificationService = require('../services/notificationService');
 const whatsappService = require('../services/whatsappService');
+const analyticsService = require('../services/analyticsService');
 const { emitOrderStatusUpdate, emitOrderCreated } = require('../socket');
 const { getPaymentSettings } = require('../services/firestore/siteSettings.firestore.service');
 
@@ -287,6 +288,7 @@ const handlePayUWebhook = async (req, res, next) => {
           whatsappService.notifyOrderCreated(updatedOrder).catch((wErr) => {
             console.warn('[WhatsApp] PayU Webhook dispatch warning:', wErr.message);
           });
+          analyticsService.trackPurchaseEvent(updatedOrder).catch(() => {});
         }
 
         if (order.customer?.userId) {

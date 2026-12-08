@@ -32,6 +32,7 @@ const {
 } = require('../services/firestore/return.firestore.service');
 const notificationService = require('../services/notificationService');
 const whatsappService = require('../services/whatsappService');
+const analyticsService = require('../services/analyticsService');
 const { emitOrderCreated, emitOrderStatusUpdate, emitReturnCreated } = require('../socket');
 const {
   calculateTargetDeliveryTime,
@@ -755,6 +756,7 @@ const createOrder = async (req, res, next) => {
       whatsappService.notifyOrderCreated(orderPayload).catch((wErr) => {
         console.warn('[WhatsApp] createOrder dispatch warning:', wErr.message);
       });
+      analyticsService.trackPurchaseEvent(orderPayload).catch(() => {});
     }
 
     res.status(201).json({
@@ -966,6 +968,7 @@ const verifyPayment = async (req, res, next) => {
         whatsappService.notifyOrderCreated(order).catch((wErr) => {
           console.warn('[WhatsApp] verifyPayment dispatch warning:', wErr.message);
         });
+        analyticsService.trackPurchaseEvent(order).catch(() => {});
       }
     }
 

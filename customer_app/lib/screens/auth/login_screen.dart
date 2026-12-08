@@ -66,9 +66,31 @@ class _LoginScreenState extends State<LoginScreen> with CodeAutoFill {
     }
   }
 
+  void _onOtpFocusChange() {
+    if (mounted) setState(() {});
+  }
+
+  void _showOtpKeyboard() {
+    if (!mounted) return;
+    if (_otpFocusNode.hasFocus) {
+      // If Android hid the keyboard (back button / switching to Messages) while FocusNode kept focus,
+      // cycle focus + invoke TextInput.show so the keyboard opens on the very first tap.
+      _otpFocusNode.unfocus();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _otpFocusNode.requestFocus();
+        SystemChannels.textInput.invokeMethod('TextInput.show');
+      });
+    } else {
+      _otpFocusNode.requestFocus();
+      SystemChannels.textInput.invokeMethod('TextInput.show');
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    _otpFocusNode.addListener(_onOtpFocusChange);
     listenForCode();
   }
 
@@ -87,6 +109,7 @@ class _LoginScreenState extends State<LoginScreen> with CodeAutoFill {
     _countdownTimer?.cancel();
     _phoneController.dispose();
     _otpController.dispose();
+    _otpFocusNode.removeListener(_onOtpFocusChange);
     _otpFocusNode.dispose();
     super.dispose();
   }
@@ -535,7 +558,7 @@ class _LoginScreenState extends State<LoginScreen> with CodeAutoFill {
                 AutofillGroup(
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
-                    onTap: () => _otpFocusNode.requestFocus(),
+                    onTap: _showOtpKeyboard,
                     child: Stack(
                       alignment: Alignment.center,
                       children: [
@@ -543,6 +566,7 @@ class _LoginScreenState extends State<LoginScreen> with CodeAutoFill {
                         Opacity(
                           opacity: 0.0,
                           child: SizedBox(
+                            width: double.infinity,
                             height: 52,
                             child: TextField(
                               controller: _otpController,
@@ -550,10 +574,17 @@ class _LoginScreenState extends State<LoginScreen> with CodeAutoFill {
                               keyboardType: TextInputType.number,
                               autofillHints: const [AutofillHints.oneTimeCode],
                               maxLength: 6,
+                              showCursor: false,
+                              enableInteractiveSelection: false,
+                              decoration: const InputDecoration(
+                                counterText: '',
+                                border: InputBorder.none,
+                              ),
                               inputFormatters: [
                                 FilteringTextInputFormatter.digitsOnly,
                                 LengthLimitingTextInputFormatter(6),
                               ],
+                              onTap: _showOtpKeyboard,
                               onChanged: (val) {
                                 setState(() {});
                                 if (val.length == 6) {
@@ -564,50 +595,52 @@ class _LoginScreenState extends State<LoginScreen> with CodeAutoFill {
                           ),
                         ),
 
-                        // Visual 6-Square Layout
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                          children: List.generate(6, (index) {
-                            final text = _otpController.text;
-                            final char = index < text.length ? text[index] : '';
-                            final isFocused = _otpFocusNode.hasFocus &&
-                                (index == text.length || (index == 5 && text.length == 6));
-                            final hasValue = char.isNotEmpty;
+                        // Visual 6-Square Layout (IgnorePointer ensures taps always reach OTP input/keyboard handler)
+                        IgnorePointer(
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: List.generate(6, (index) {
+                              final text = _otpController.text;
+                              final char = index < text.length ? text[index] : '';
+                              final isFocused = _otpFocusNode.hasFocus &&
+                                  (index == text.length || (index == 5 && text.length == 6));
+                              final hasValue = char.isNotEmpty;
 
-                            return Container(
-                              width: 44,
-                              height: 52,
-                              decoration: BoxDecoration(
-                                color: isFocused ? Colors.white : AppColors.surfaceInput,
-                                borderRadius: AppDimensions.roundedMd,
-                                border: Border.all(
-                                  color: isFocused
-                                      ? AppColors.primaryMaroon
-                                      : (hasValue ? AppColors.textPrimary : AppColors.borderHairline),
-                                  width: isFocused ? 2.0 : 1.2,
+                              return Container(
+                                width: 44,
+                                height: 52,
+                                decoration: BoxDecoration(
+                                  color: isFocused ? Colors.white : AppColors.surfaceInput,
+                                  borderRadius: AppDimensions.roundedMd,
+                                  border: Border.all(
+                                    color: isFocused
+                                        ? AppColors.primaryMaroon
+                                        : (hasValue ? AppColors.textPrimary : AppColors.borderHairline),
+                                    width: isFocused ? 2.0 : 1.2,
+                                  ),
+                                  boxShadow: isFocused
+                                      ? [
+                                          BoxShadow(
+                                            color: AppColors.primaryMaroon.withValues(alpha: 0.15),
+                                            blurRadius: 8,
+                                            offset: const Offset(0, 2),
+                                          ),
+                                        ]
+                                      : null,
                                 ),
-                                boxShadow: isFocused
-                                    ? [
-                                        BoxShadow(
-                                          color: AppColors.primaryMaroon.withValues(alpha: 0.15),
-                                          blurRadius: 8,
-                                          offset: const Offset(0, 2),
-                                        ),
-                                      ]
-                                    : null,
-                              ),
-                              child: Center(
-                                child: Text(
-                                  char,
-                                  style: const TextStyle(
-                                    fontSize: 20,
-                                    fontWeight: FontWeight.w900,
-                                    color: AppColors.textPrimary,
+                                child: Center(
+                                  child: Text(
+                                    char,
+                                    style: const TextStyle(
+                                      fontSize: 20,
+                                      fontWeight: FontWeight.w900,
+                                      color: AppColors.textPrimary,
+                                    ),
                                   ),
                                 ),
-                              ),
-                            );
-                          }),
+                              );
+                            }),
+                          ),
                         ),
                       ],
                     ),
@@ -689,6 +722,34 @@ class _LoginScreenState extends State<LoginScreen> with CodeAutoFill {
                             Icon(Icons.check_circle_outline_rounded, size: 18),
                           ],
                         ),
+                ),
+                const SizedBox(height: 10),
+                const Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: EdgeInsets.only(top: 1.5),
+                      child: Icon(
+                        Icons.info_outline_rounded,
+                        size: 14,
+                        color: AppColors.deliveryAmber,
+                      ),
+                    ),
+                    SizedBox(width: 5),
+                    Flexible(
+                      child: Text(
+                        'Did not get OTP? Open Messages app and check the Spam folder.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.deliveryAmber,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ],
 

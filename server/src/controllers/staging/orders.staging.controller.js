@@ -87,14 +87,14 @@ const cancelOrder = async (req, res, next) => {
     );
 
     try {
-      const { emitOrderStatusUpdate } = require('../../socket');
-      emitOrderStatusUpdate(req.params.orderId, { orderId: req.params.orderId, status: 'Cancelled' });
+      const payloadOrder = cancelled?.order || { orderId: req.params.orderId, status: 'Cancelled' };
+      emitOrderStatusUpdate(req.params.orderId, payloadOrder);
     } catch (_) {}
 
     return res.status(200).json({
       success: true,
       message: 'Order cancelled successfully and inventory restocked',
-      order: cancelled,
+      order: cancelled?.order || cancelled,
     });
   } catch (err) {
     return res.status(400).json({ success: false, message: err.message });
@@ -185,8 +185,7 @@ const updateStatus = async (req, res, next) => {
     const actor = req.user;
     const updated = await updateOrderStatus(orderId, status, actor, note);
     try {
-      const { emitOrderStatusUpdate } = require('../../socket');
-      emitOrderStatusUpdate(orderId, { orderId, status });
+      emitOrderStatusUpdate(orderId, updated?.order || { orderId, status });
     } catch (_) {}
     return res.status(200).json({ success: true, message: `Status updated to ${status}`, order: updated });
   } catch (err) {
