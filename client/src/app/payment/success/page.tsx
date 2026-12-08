@@ -4,6 +4,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import api from "@/lib/api";
 import { useCart } from "@/lib/cart";
 import { trackEvent, formatMetaCatalogId } from "@/lib/metaPixel";
+import { trackGaPurchase } from "@/lib/gaTracking";
 
 export default function PaymentSuccessPage() {
   const router = useRouter();
@@ -31,6 +32,10 @@ export default function PaymentSuccessPage() {
           value: Number(orderPayload?.amount || orderPayload?.total || 0),
           num_items: orderItems.length,
           order_id: placedOrderId,
+        });
+        trackGaPurchase({
+          transactionId: placedOrderId,
+          value: Number(orderPayload?.amount || orderPayload?.total || 0),
         });
         clearCart();
         setStatus("success");

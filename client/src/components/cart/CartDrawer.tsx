@@ -8,6 +8,7 @@ import api from "@/lib/api";
 import { useLocation } from "@/context/LocationContext";
 import { toast } from "@/lib/toast";
 import { trackEvent, formatMetaCatalogId } from "@/lib/metaPixel";
+import { queueGaPurchase } from "@/lib/gaTracking";
 import { resolveHolidayDeliveryContext } from "@/lib/deliverySlotDisplay";
 
 interface CrossSellItemData {
@@ -1239,6 +1240,7 @@ export default function CartDrawer() {
         closeCart();
         if (typeof window !== "undefined") {
           sessionStorage.setItem("justPlacedOrderId", placedOrderId);
+          queueGaPurchase({ transactionId: placedOrderId, value: finalPayable });
         }
         window.location.href = `/dashboard?orderPlaced=true&orderId=${placedOrderId}`;
       }

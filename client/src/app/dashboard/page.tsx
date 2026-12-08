@@ -12,6 +12,7 @@ import { getSocket } from "@/lib/socket";
 import { toast } from "@/lib/toast";
 import { useLocation } from "@/context/LocationContext";
 import { getRelativeMorningDeliveryLabel } from "@/lib/deliverySlotDisplay";
+import { flushQueuedGaPurchase } from "@/lib/gaTracking";
 
 type TabKey = "orders" | "support" | "addresses" | "profile" | "policy";
 
@@ -410,6 +411,7 @@ export default function DashboardPage() {
     const orderIdParam = params.get("orderId") || sessionStorage.getItem("justPlacedOrderId");
 
     if (orderPlaced === "true" || orderIdParam) {
+      flushQueuedGaPurchase();
       setActiveTab("orders");
 
       const successMsg = orderIdParam
