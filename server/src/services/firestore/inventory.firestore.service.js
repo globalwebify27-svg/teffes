@@ -1006,18 +1006,20 @@ const getInventoryHistory = async (storeId = null, options = {}) => {
     }
   }
 
-  // Keyword Search across product, item ID, store, reason, order ID, and user
+  // Keyword Search across product, item ID, store, reason, order ID, and user (tolerate leading '#' on Order IDs)
   if (search && search.trim()) {
     const s = search.trim().toLowerCase();
+    const orderS = s.replace(/^[#\s]+/, '').trim();
+    const normOrder = (val) => String(val || '').trim().replace(/^[#\s]+/, '').toLowerCase();
     entries = entries.filter(
       (h) =>
         (h.productName && h.productName.toLowerCase().includes(s)) ||
         (h.itemId && h.itemId.toLowerCase().includes(s)) ||
         (h.storeName && h.storeName.toLowerCase().includes(s)) ||
         (h.storeId && h.storeId.toLowerCase().includes(s)) ||
-        (h.reason && h.reason.toLowerCase().includes(s)) ||
-        (h.notes && h.notes.toLowerCase().includes(s)) ||
-        (h.orderId && h.orderId.toLowerCase().includes(s)) ||
+        (h.reason && (h.reason.toLowerCase().includes(s) || (orderS && h.reason.toLowerCase().includes(orderS)))) ||
+        (h.notes && (h.notes.toLowerCase().includes(s) || (orderS && h.notes.toLowerCase().includes(orderS)))) ||
+        (orderS && h.orderId && normOrder(h.orderId).includes(orderS)) ||
         (h.actor?.name && h.actor.name.toLowerCase().includes(s))
     );
   }

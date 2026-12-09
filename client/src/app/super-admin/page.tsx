@@ -3790,7 +3790,7 @@ function OrdersTab() {
             <input
               list="super-area-suggestions"
               type="text"
-              placeholder="Search area or pincode..."
+              placeholder="Search order ID, phone, area, or pincode..."
               value={areaFilter === "All" ? "" : areaFilter}
               onChange={(e) => handleAreaFilterChange(e.target.value)}
               style={{
@@ -3801,7 +3801,7 @@ function OrdersTab() {
                 background: "#fff",
                 fontWeight: 600,
                 color: "#374151",
-                width: "190px",
+                width: "260px",
               }}
             />
             <datalist id="super-area-suggestions">

@@ -1004,6 +1004,58 @@ const getAllOrders = async (options = {}) => {
 };
 
 /**
+ * Matches a live order against a search query by area/address, pincode,
+ * Order ID (tolerating leading '#'), or customer/receiver phone number.
+ */
+const matchesLiveOrderSearch = (order, searchTerm) => {
+  if (!order) return false;
+  const raw = String(searchTerm ?? '').trim().toLowerCase();
+  if (!raw || raw === 'all') return true;
+
+  const addr = String(order.shippingAddress?.address || order.customer?.address || '').toLowerCase();
+  const pin = String(order.shippingAddress?.pincode || order.customer?.pincode || '').toLowerCase();
+  if (addr.includes(raw) || pin.includes(raw)) return true;
+
+  // Order ID check (tolerate leading '#' and surrounding whitespace)
+  const orderQuery = raw.replace(/^[#\s]+/, '').trim();
+  if (orderQuery) {
+    const orderIdNorm = String(order.orderId || order.id || order._id || '')
+      .trim()
+      .replace(/^[#\s]+/, '')
+      .toLowerCase();
+    if (orderIdNorm && orderIdNorm.includes(orderQuery)) return true;
+  }
+
+  // Phone check across customer & alternate/receiver phone fields
+  const phoneCandidates = [
+    order.customer?.phone,
+    order.customer?.receiverPhone,
+    order.customer?.alternatePhone,
+    order.receiverPhone,
+    order.alternatePhone,
+    order.shippingAddress?.phone,
+    order.shippingAddress?.receiverPhone,
+    order.shippingAddress?.alternatePhone,
+  ].filter(Boolean);
+
+  const digitsQuery = raw.replace(/\D/g, '');
+  const digitsTail = digitsQuery.length > 10 ? digitsQuery.slice(-10) : digitsQuery;
+  for (const candidate of phoneCandidates) {
+    const rawPhone = String(candidate).toLowerCase();
+    if (rawPhone.includes(raw)) return true;
+    if (digitsQuery.length >= 4) {
+      const candidateDigits = rawPhone.replace(/\D/g, '');
+      const candidateTail = candidateDigits.length > 10 ? candidateDigits.slice(-10) : candidateDigits;
+      if (candidateDigits.includes(digitsQuery) || (digitsTail.length >= 10 && candidateTail.includes(digitsTail))) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+};
+
+/**
  * Retrieve paginated orders with server-side pagination & filtering.
  * Native Firestore .count() + safe .offset() and .limit() for sub-second, quota-safe queries.
  */
@@ -1027,23 +1079,34 @@ const getPaginatedOrders = async (options = {}) => {
     baseQuery = baseQuery.where('storeId', '==', storeId);
   }
 
-  // Count total matching documents using native aggregate count (fast & cheap)
+  const needsInMemoryFilter = Boolean(area || date);
   let totalCount = 0;
-  try {
-    const countSnap = await baseQuery.count().get();
-    totalCount = countSnap.data().count;
-  } catch (err) {
-    console.warn('[getPaginatedOrders] Aggregate count failed:', err.message);
-  }
-
-  // Try ordering by createdAt descending; if compound index is missing, fallback without orderBy
   let snap;
-  try {
-    const orderedQuery = baseQuery.orderBy('createdAt', 'desc').offset(offset).limit(limit);
-    snap = await orderedQuery.get();
-  } catch (err) {
-    const fallbackQuery = baseQuery.offset(offset).limit(limit);
-    snap = await fallbackQuery.get();
+
+  if (needsInMemoryFilter) {
+    // When filtering in-memory (area/pincode/orderId/phone/date), scan matching baseQuery so later pages are searchable
+    try {
+      snap = await baseQuery.orderBy('createdAt', 'desc').get();
+    } catch (err) {
+      snap = await baseQuery.get();
+    }
+  } else {
+    // Count total matching documents using native aggregate count (fast & cheap)
+    try {
+      const countSnap = await baseQuery.count().get();
+      totalCount = countSnap.data().count;
+    } catch (err) {
+      console.warn('[getPaginatedOrders] Aggregate count failed:', err.message);
+    }
+
+    // Try ordering by createdAt descending; if compound index is missing, fallback without orderBy
+    try {
+      const orderedQuery = baseQuery.orderBy('createdAt', 'desc').offset(offset).limit(limit);
+      snap = await orderedQuery.get();
+    } catch (err) {
+      const fallbackQuery = baseQuery.offset(offset).limit(limit);
+      snap = await fallbackQuery.get();
+    }
   }
 
   let orders = formatQuerySnapshot(snap);
@@ -1052,13 +1115,9 @@ const getPaginatedOrders = async (options = {}) => {
     orders = orders.filter((o) => !isTestOrderRecord(o));
   }
 
-  // In-memory filters for area or date if requested
+  // In-memory filters for area/pincode/orderId/phone or date if requested
   if (area) {
-    orders = orders.filter((o) => {
-      const addr = (o.shippingAddress?.address || o.customer?.address || '').toLowerCase();
-      const pin = String(o.shippingAddress?.pincode || o.customer?.pincode || '');
-      return addr.includes(area) || pin.includes(area);
-    });
+    orders = orders.filter((o) => matchesLiveOrderSearch(o, area));
   }
   if (date) {
     orders = orders.filter((o) => (o.createdAt || '').substring(0, 10) === date);
@@ -1066,6 +1125,11 @@ const getPaginatedOrders = async (options = {}) => {
 
   // Ensure latest sorted if fallback had to be used
   orders.sort((a, b) => parseDateMillis(b.createdAt) - parseDateMillis(a.createdAt));
+
+  if (needsInMemoryFilter) {
+    totalCount = orders.length;
+    orders = orders.slice(offset, offset + limit);
+  }
 
   const totalPages = Math.ceil(totalCount / limit) || 1;
 
@@ -1093,6 +1157,7 @@ module.exports = {
   ORDER_STATUS_ENUM,
   generateOrderId,
   getOrderById,
+  matchesLiveOrderSearch,
   getAllOrders,
   getAllLiveOrders,
   getPaginatedOrders,

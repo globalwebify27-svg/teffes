@@ -1936,7 +1936,7 @@ function LiveOrdersTab({ onOrderAdvanced, storeData }: { onOrderAdvanced?: (orde
             <input
               list="store-area-suggestions"
               type="text"
-              placeholder="Search area or pincode..."
+              placeholder="Search order ID, phone, area, or pincode..."
               value={areaFilter === "All" ? "" : areaFilter}
               onChange={(e) => setAreaFilter(e.target.value)}
               style={{
@@ -9290,10 +9290,12 @@ function ReturnsTab() {
       if (statusFilter !== "All" && r.status !== statusFilter) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
+        const orderQ = q.replace(/^[#\s]+/, "").trim();
+        const normOrder = (val: unknown) => String(val || "").trim().replace(/^[#\s]+/, "").toLowerCase();
         const matchesCustomer = (r.customer || "").toLowerCase().includes(q);
         const matchesPhone = (r.phone || "").toLowerCase().includes(q);
-        const matchesOrder = String(r.orderId || "").toLowerCase().includes(q);
-        const matchesReq = String(r.requestId || r.id || "").toLowerCase().includes(q);
+        const matchesOrder = Boolean(orderQ) && normOrder(r.orderId).includes(orderQ);
+        const matchesReq = Boolean(orderQ) && normOrder(r.requestId || r.id).includes(orderQ);
         if (!matchesCustomer && !matchesPhone && !matchesOrder && !matchesReq) return false;
       }
       return true;

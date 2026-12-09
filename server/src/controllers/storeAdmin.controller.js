@@ -16,6 +16,7 @@ const {
   getStoreOrders,
   getPaginatedOrders: getPaginatedOrdersFS,
   getOrderById: getOrderByIdFS,
+  matchesLiveOrderSearch,
   updateOrderStatus: updateOrderStatusFS,
   invalidateStoreOrdersCache,
 } = require('../services/firestore/order.firestore.service');
@@ -419,14 +420,9 @@ const getOrders = async (req, res, next) => {
       filtered = filtered.filter((o) => allowedStatuses.includes(String(o.status || '').trim().toLowerCase()));
     }
 
-    // Filter by area
+    // Filter by area, pincode, order ID (with or without #), or phone number
     if (area && area !== 'All' && area !== 'all') {
-      const target = area.trim().toLowerCase();
-      filtered = filtered.filter((o) => {
-        const addr = (o.shippingAddress?.address || o.customer?.address || '').toLowerCase();
-        const pin = String(o.shippingAddress?.pincode || o.customer?.pincode || '');
-        return addr.includes(target) || pin.includes(target);
-      });
+      filtered = filtered.filter((o) => matchesLiveOrderSearch(o, area));
     }
 
     // Filter by date

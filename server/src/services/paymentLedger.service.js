@@ -159,6 +159,11 @@ const normalizeOrderForPayment = (order) => {
 };
 
 /**
+ * Normalize an Order ID or search query by stripping leading '#' characters and whitespace.
+ */
+const normalizeOrderIdTerm = (val) => String(val ?? '').trim().replace(/^[#\s]+/, '').toLowerCase();
+
+/**
  * Filter, aggregate, and paginate orders for Payments Ledger.
  */
 const filterAndAggregatePayments = ({
@@ -212,11 +217,12 @@ const filterAndAggregatePayments = ({
     });
   }
 
-  // 6. Filter by Search Query (Order ID, Name, Phone)
+  // 6. Filter by Search Query (Order ID, Name, Phone) — tolerate leading '#' on Order IDs
   if (search && search.trim()) {
     const q = search.trim().toLowerCase();
+    const orderQ = normalizeOrderIdTerm(q);
     normalizedList = normalizedList.filter((o) =>
-      o.orderId.toLowerCase().includes(q) ||
+      (orderQ && normalizeOrderIdTerm(o.orderId).includes(orderQ)) ||
       o.customerName.toLowerCase().includes(q) ||
       o.customerPhone.toLowerCase().includes(q)
     );
