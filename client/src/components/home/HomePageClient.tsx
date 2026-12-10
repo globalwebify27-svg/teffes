@@ -263,62 +263,50 @@ export default function HomePageClient() {
           )}
 
           {/* Key Service Proof Points Strip */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-3 bg-surface-container-low p-3 sm:p-4 text-on-surface border-t border-gray-200/50">
-            <div className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl bg-surface-card shadow-xs border border-gray-100">
-              <div className="w-9 h-9 rounded-full bg-primary/10 flex items-center justify-center text-primary shrink-0">
-                <span className="material-symbols-outlined text-[20px]">timer</span>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-1.5 sm:gap-3 bg-surface-container-low p-2 sm:p-4 text-on-surface border-t border-gray-200/50">
+            {[
+              {
+                icon: "timer",
+                iconBg: "bg-primary/10 text-primary",
+                title: "90 Mins Delivery",
+                subtitle: "Within 5km Kacheri Chowk",
+              },
+              {
+                icon: "verified",
+                iconBg: "bg-tertiary/10 text-tertiary",
+                title: "Never Frozen",
+                subtitle: "100% Fresh Daily Cuts",
+              },
+              {
+                icon: "content_cut",
+                iconBg: "bg-crimson-soft text-crimson-bright",
+                title: "Cut After Order",
+                subtitle: "Cleanly cut fresh on order",
+              },
+              {
+                icon: "verified_user",
+                iconBg: "bg-tag-amber-bg text-tag-amber",
+                title: "60-Min Exchange",
+                subtitle: "No-fuss replacement policy",
+              },
+            ].map((item) => (
+              <div
+                key={item.title}
+                className="flex items-center gap-1.5 sm:gap-3 px-2 py-1.5 sm:px-3.5 sm:py-2.5 rounded-lg sm:rounded-xl bg-surface-card shadow-xs border border-gray-100 min-w-0"
+              >
+                <div className={`w-5 h-5 sm:w-9 sm:h-9 rounded-full ${item.iconBg} flex items-center justify-center shrink-0`}>
+                  <span className="material-symbols-outlined text-[13px] sm:text-[20px]">{item.icon}</span>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <span className="block text-[clamp(10px,2.9vw,12px)] sm:text-[15px] text-on-surface leading-tight font-bold whitespace-normal">
+                    {item.title}
+                  </span>
+                  <span className="hidden sm:block font-body-sm text-slate-body text-[12px]">
+                    {item.subtitle}
+                  </span>
+                </div>
               </div>
-              <div>
-                <span className="block font-headline-sm text-[13.5px] sm:text-[15px] text-on-surface leading-tight font-bold">
-                  90 Mins Delivery
-                </span>
-                <span className="block font-body-sm text-slate-body text-[11px] sm:text-[12px]">
-                  Within 5km Kacheri Chowk
-                </span>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl bg-surface-card shadow-xs border border-gray-100">
-              <div className="w-9 h-9 rounded-full bg-tertiary/10 flex items-center justify-center text-tertiary shrink-0">
-                <span className="material-symbols-outlined text-[20px]">verified</span>
-              </div>
-              <div>
-                <span className="block font-headline-sm text-[13.5px] sm:text-[15px] text-on-surface leading-tight font-bold">
-                  Never Frozen
-                </span>
-                <span className="block font-body-sm text-slate-body text-[11px] sm:text-[12px]">
-                  100% Fresh Daily Cuts
-                </span>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl bg-surface-card shadow-xs border border-gray-100">
-              <div className="w-9 h-9 rounded-full bg-crimson-soft flex items-center justify-center text-crimson-bright shrink-0">
-                <span className="material-symbols-outlined text-[20px]">content_cut</span>
-              </div>
-              <div>
-                <span className="block font-headline-sm text-[13.5px] sm:text-[15px] text-on-surface leading-tight font-bold">
-                  Cut After Order
-                </span>
-                <span className="block font-body-sm text-slate-body text-[11px] sm:text-[12px]" suppressHydrationWarning>
-                  Cleanly cut fresh on order
-                </span>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl bg-surface-card shadow-xs border border-gray-100">
-              <div className="w-9 h-9 rounded-full bg-tag-amber-bg flex items-center justify-center text-tag-amber shrink-0">
-                <span className="material-symbols-outlined text-[20px]">verified_user</span>
-              </div>
-              <div>
-                <span className="block font-headline-sm text-[13.5px] sm:text-[15px] text-on-surface leading-tight font-bold">
-                  60-Min Exchange
-                </span>
-                <span className="block font-body-sm text-slate-body text-[11px] sm:text-[12px]">
-                  No-fuss replacement policy
-                </span>
-              </div>
-            </div>
+            ))}
           </div>
         </div>
       </section>
