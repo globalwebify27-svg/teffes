@@ -68,6 +68,7 @@ export default function GoogleLiveMap({
   const routePolylineInstance = useRef<any>(null);
   const trailPolylineInstance = useRef<any>(null);
   const stopMarkersRef = useRef<any[]>([]);
+  const markerAnimRef = useRef<number | null>(null);
   const latestCoordsRef = useRef({ riderLat, riderLng, trail, stops });
   latestCoordsRef.current = { riderLat, riderLng, trail, stops };
 
@@ -239,8 +240,41 @@ export default function GoogleLiveMap({
     const newPos = { lat: riderLat, lng: riderLng };
 
     if (riderMarkerInstance.current) {
-      riderMarkerInstance.current.setPosition(newPos);
-      riderMarkerInstance.current.setMap(showRiderMarker ? map : null);
+      const marker = riderMarkerInstance.current;
+      marker.setMap(showRiderMarker ? map : null);
+      if (showRiderMarker) {
+        const currentPos = marker.getPosition?.();
+        const startLat = currentPos ? currentPos.lat() : newPos.lat;
+        const startLng = currentPos ? currentPos.lng() : newPos.lng;
+        const deltaLat = newPos.lat - startLat;
+        const deltaLng = newPos.lng - startLng;
+
+        if (markerAnimRef.current !== null) {
+          cancelAnimationFrame(markerAnimRef.current);
+          markerAnimRef.current = null;
+        }
+
+        if (Math.abs(deltaLat) > 0.000005 || Math.abs(deltaLng) > 0.000005) {
+          const startTime = performance.now();
+          const durationMs = 800;
+          const animate = (now: number) => {
+            const progress = Math.min(1, (now - startTime) / durationMs);
+            const eased = 1 - Math.pow(1 - progress, 3);
+            marker.setPosition({
+              lat: startLat + deltaLat * eased,
+              lng: startLng + deltaLng * eased,
+            });
+            if (progress < 1) {
+              markerAnimRef.current = requestAnimationFrame(animate);
+            } else {
+              markerAnimRef.current = null;
+            }
+          };
+          markerAnimRef.current = requestAnimationFrame(animate);
+        } else {
+          marker.setPosition(newPos);
+        }
+      }
     }
 
     if (routePolylineInstance.current) {

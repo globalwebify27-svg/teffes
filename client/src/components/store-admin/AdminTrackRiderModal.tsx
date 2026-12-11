@@ -82,6 +82,13 @@ export default function AdminTrackRiderModal({ target, onClose }: AdminTrackRide
 
   useEffect(() => {
     fetchTracking();
+    // Safety fallback poll every 15s while modal is open so GPS & trail stay fresh even if socket drops
+    const interval = setInterval(() => {
+      if (typeof document === "undefined" || !document.hidden) {
+        fetchTracking();
+      }
+    }, 15000);
+    return () => clearInterval(interval);
   }, [fetchTracking]);
 
   useEffect(() => {

@@ -8,6 +8,7 @@ import '../../widgets/common/rider_bottom_nav_bar.dart';
 import 'auth/location_permission_screen.dart';
 import 'dashboard/rider_dashboard_screen.dart';
 import 'dashboard/new_order_alert_sheet.dart';
+import 'orders/delivery_navigation_screen.dart';
 import 'orders/rider_orders_history_screen.dart';
 import 'earnings/rider_earnings_screen.dart';
 import 'profile/rider_profile_screen.dart';
@@ -23,6 +24,7 @@ class _MainShellScreenState extends State<MainShellScreen> with WidgetsBindingOb
   int _currentIndex = 0;
   Timer? _assignmentPollTimer;
   String? _lastAlertOrderId;
+  bool _hasAutoResumedActiveOrder = false;
 
   final List<Widget> _screens = const [
     RiderDashboardScreen(),
@@ -55,10 +57,26 @@ class _MainShellScreenState extends State<MainShellScreen> with WidgetsBindingOb
     final gpsOk = await loc.verifyLiveLocationAccess();
     if (!gpsOk || !mounted) return;
 
+    if (orders.activeOrder == null) {
+      await orders.fetchDashboard();
+      if (!mounted) return;
+    }
+
     if (auth.isDutyOnline) {
       loc.startTelemetryBroadcast(orders.activeOrder?.orderId, dutyOnline: true);
     } else {
       loc.stopTelemetryBroadcast();
+    }
+
+    // On fresh launch / resume, automatically take rider to active delivery navigation screen
+    final active = orders.activeOrder;
+    if (!_hasAutoResumedActiveOrder && active != null && active.isInTransit && mounted) {
+      _hasAutoResumedActiveOrder = true;
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => DeliveryNavigationScreen(order: active),
+        ),
+      );
     }
   }
 
@@ -78,11 +96,14 @@ class _MainShellScreenState extends State<MainShellScreen> with WidgetsBindingOb
           await orders.fetchDashboard();
           if (!mounted) return;
 
-          if (orders.availableOrders.isNotEmpty) {
-            final first = orders.availableOrders.first;
-            if (_lastAlertOrderId != first.id) {
-              _lastAlertOrderId = first.id;
-              NewOrderAlertSheet.show(context, first);
+          if (orders.activeOrder == null && orders.availableOrders.isNotEmpty) {
+            final pending = orders.availableOrders.where((o) => !o.isInTransit).toList();
+            if (pending.isNotEmpty) {
+              final first = pending.first;
+              if (_lastAlertOrderId != first.id) {
+                _lastAlertOrderId = first.id;
+                NewOrderAlertSheet.show(context, first);
+              }
             }
           }
         }

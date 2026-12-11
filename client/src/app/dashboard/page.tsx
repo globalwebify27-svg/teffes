@@ -260,6 +260,7 @@ export default function DashboardPage() {
     socket.on("order:status_changed", handleStatusChanged);
     socket.on("order:status_updated", handleStatusChanged);
     socket.on("rider:location_changed", handleLocationChanged);
+    socket.on("rider:location:update", handleLocationChanged);
 
     return () => {
       if (publicOrderId) {
@@ -273,6 +274,7 @@ export default function DashboardPage() {
       socket.off("order:status_changed", handleStatusChanged);
       socket.off("order:status_updated", handleStatusChanged);
       socket.off("rider:location_changed", handleLocationChanged);
+      socket.off("rider:location:update", handleLocationChanged);
     };
   }, [trackingOrder?.orderId, trackingOrder?.id, trackingOrder?._id]);
 
@@ -300,6 +302,13 @@ export default function DashboardPage() {
             return;
           }
           setTrackingOrder((prev: any) => (prev ? { ...prev, ...fresh } : fresh));
+          if (fresh.rider?.lat && fresh.rider?.lng) {
+            setLiveRiderCoords({
+              lat: Number(fresh.rider.lat),
+              lng: Number(fresh.rider.lng),
+              eta: fresh.remainingTransitMinutes ? `${fresh.remainingTransitMinutes} mins` : "12 mins",
+            });
+          }
           if (["Delivered", "Cancelled"].includes(fresh.status)) {
             clearInterval(interval);
           }
@@ -2374,8 +2383,8 @@ export default function DashboardPage() {
                 </div>
               ) : trackingOrder.rider?.name && ["Ready", "Out for Delivery"].includes(trackingOrder.status || trackingOrder.rawOrder?.status) ? (
                 <GoogleLiveMap
-                  riderLat={liveRiderCoords?.lat || trackingOrder.rider?.lat || 23.3512}
-                  riderLng={liveRiderCoords?.lng || trackingOrder.rider?.lng || 85.3154}
+                  riderLat={liveRiderCoords?.lat || trackingOrder.rider?.lat || trackingOrder.storeLat || 23.371071}
+                  riderLng={liveRiderCoords?.lng || trackingOrder.rider?.lng || trackingOrder.storeLng || 85.3124648}
                   riderName={trackingOrder.rider?.name || "Delivery Partner"}
                   storeName={trackingOrder.storeName || "TeFFe's — Kishore Ganj"}
                   storeLat={trackingOrder.storeLat || 23.371071}
@@ -2384,6 +2393,7 @@ export default function DashboardPage() {
                   customerLng={trackingOrder.customerLng || trackingOrder.customer?.lng || 85.3154}
                   customerAddress={trackingOrder.customerAddress || trackingOrder.customer?.address || "Your Kitchen"}
                   orderStatus={trackingOrder.status || trackingOrder.rawOrder?.status || "Out for Delivery"}
+                  showRiderMarker={Boolean(liveRiderCoords?.lat || trackingOrder.rider?.lat)}
                   className="h-52 w-full rounded-2xl overflow-hidden shadow-inner"
                 />
               ) : (

@@ -5,6 +5,7 @@ import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_dimensions.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../models/rider_order_model.dart';
+import '../../providers/rider_location_provider.dart';
 import '../../providers/rider_orders_provider.dart';
 import '../orders/hub_pickup_screen.dart';
 
@@ -63,7 +64,15 @@ class _NewOrderAlertSheetState extends State<NewOrderAlertSheet> {
   Future<void> _handleAccept() async {
     setState(() => _isProcessing = true);
     final ordersProvider = context.read<RiderOrdersProvider>();
-    final success = await ordersProvider.acceptOrder(widget.order.id);
+    final locProvider = context.read<RiderLocationProvider>();
+    if (!locProvider.hasRealFix) {
+      await locProvider.fetchCurrentPosition();
+    }
+    final success = await ordersProvider.acceptOrder(
+      widget.order.id,
+      lat: locProvider.hasRealFix ? locProvider.currentLat : null,
+      lng: locProvider.hasRealFix ? locProvider.currentLng : null,
+    );
     setState(() => _isProcessing = false);
 
     if (!mounted) return;

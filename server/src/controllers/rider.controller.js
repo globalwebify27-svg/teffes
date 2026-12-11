@@ -328,7 +328,7 @@ const getAvailableOrders = async (req, res, next) => {
         (oRiderId && String(oRiderId) === String(riderId)) ||
         (rPhone && oRiderPhone && rPhone === oRiderPhone);
 
-      if (isAssigned && ['Ready', 'Out for Delivery'].includes(o.status)) {
+      if (isAssigned && o.status === 'Ready') {
         return true;
       }
       if (o.status === 'Ready' && !oRiderId) {
@@ -449,13 +449,30 @@ const acceptOrder = async (req, res, next) => {
 
     const randomOtp = Math.floor(1000 + Math.random() * 9000).toString();
 
+    const bodyLat = Number(req.body?.lat);
+    const bodyLng = Number(req.body?.lng);
+    const hasBodyCoords =
+      Number.isFinite(bodyLat) && Number.isFinite(bodyLng) && bodyLat !== 0 && bodyLng !== 0;
+
+    let fallbackLat = Number(rider.lastLocation?.lat);
+    let fallbackLng = Number(rider.lastLocation?.lng);
+    if (!Number.isFinite(fallbackLat) || !Number.isFinite(fallbackLng) || fallbackLat === 0 || fallbackLng === 0) {
+      const storeDoc = await getStoreById(order.storeId || rider.storeId || 'S001').catch(() => null);
+      const storeGeo = Array.isArray(storeDoc?.location?.coordinates) ? storeDoc.location.coordinates : null;
+      fallbackLat = Number(storeDoc?.lat) || (storeGeo ? Number(storeGeo[1]) : 0) || 23.371071;
+      fallbackLng = Number(storeDoc?.lng) || (storeGeo ? Number(storeGeo[0]) : 0) || 85.3124648;
+    }
+
+    const riderLat = hasBodyCoords ? bodyLat : fallbackLat;
+    const riderLng = hasBodyCoords ? bodyLng : fallbackLng;
+
     const riderInfo = {
       riderId: rider.id || riderId,
       name: rider.name || 'Rider',
       phone: rider.phone || '',
       vehicleNumber: rider.vehicleNumber || 'JH-01-BK-4920',
-      lat: req.body.lat || 23.3512,
-      lng: req.body.lng || 85.3154,
+      lat: riderLat,
+      lng: riderLng,
     };
 
     if (isReturnTicket) {
@@ -487,7 +504,8 @@ const acceptOrder = async (req, res, next) => {
       updatedAt: new Date().toISOString(),
     };
 
-    await updateDoc('orders', id, updatePayload);
+    const orderDocId = order.id || order._id || id;
+    await updateDoc('orders', orderDocId, updatePayload);
     await updateDoc('users', rider.id || riderId, {
       riderStatus: 'On Delivery',
       updatedAt: new Date().toISOString(),
@@ -495,6 +513,30 @@ const acceptOrder = async (req, res, next) => {
 
     const updatedOrder = { ...order, ...updatePayload };
     emitOrderStatusUpdate(order.orderId || id, updatedOrder);
+
+    if (hasBodyCoords) {
+      const acceptTime = new Date().toISOString();
+      await recordRiderTrailPoint(rider.id || riderId, {
+        lat: riderLat,
+        lng: riderLng,
+        orderId: order.orderId || id,
+        event: 'accepted',
+        label: `Accepted #${order.orderId || id}`,
+      }).catch(() => {});
+
+      emitStoreRiderLocation(order.storeId || rider.storeId || 'S001', {
+        riderId: String(rider.id || riderId),
+        riderName: rider.name || 'Delivery Rider',
+        storeId: order.storeId || rider.storeId || 'S001',
+        orderId: order.orderId || id,
+        lat: riderLat,
+        lng: riderLng,
+        latitude: riderLat,
+        longitude: riderLng,
+        event: 'accepted',
+        timestamp: acceptTime,
+      });
+    }
 
     const riderOrderResponse = { ...updatedOrder };
     delete riderOrderResponse.deliveryOtp;
@@ -636,7 +678,8 @@ const confirmPickup = async (req, res, next) => {
       updatedAt: new Date().toISOString(),
     };
 
-    await updateDoc('orders', id, updatePayload);
+    const orderDocId = order.id || order._id || id;
+    await updateDoc('orders', orderDocId, updatePayload);
     const updatedOrder = { ...order, ...updatePayload };
 
     emitOrderStatusUpdate(order.orderId || id, updatedOrder);
@@ -768,7 +811,9 @@ const updateLocation = async (req, res, next) => {
       riderDoc = trailRes?.rider || null;
     }
 
-    const storeId = riderDoc?.storeId || order?.storeId || 'S001';
+    const resolvedRiderStore = riderDoc?.storeId && riderDoc.storeId !== 'all' ? riderDoc.storeId : null;
+    const resolvedOrderStore = order?.storeId && order.storeId !== 'all' ? order.storeId : null;
+    const storeId = resolvedRiderStore || resolvedOrderStore || 'S001';
     emitStoreRiderLocation(storeId, {
       riderId: effectiveRiderId ? String(effectiveRiderId) : null,
       riderName: riderDoc?.name || order?.rider?.name || 'Delivery Rider',
@@ -861,7 +906,8 @@ const completeDelivery = async (req, res, next) => {
       updatePayload.cashCollected = orderAmount;
     }
 
-    await updateDoc('orders', id, updatePayload);
+    const orderDocId = order.id || order._id || id;
+    await updateDoc('orders', orderDocId, updatePayload);
 
     // Auto-credit excess COD change to customer wallet if applicable
     if (excessCash > 0 && order.customer?.userId) {
@@ -1051,12 +1097,13 @@ const completeDelivery = async (req, res, next) => {
 
     // In-app payout notification for rider
     if (riderId) {
+      const deliveryEarning = Number(order.riderEarning) || 65;
       const notifId = `notif_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
       await createDoc('rider_notifications', notifId, {
         id: notifId,
         riderId: String(riderId),
         title: 'Delivery Payout Credited',
-        body: `Payout of ₹65.00 (+ ₹${order.tipAmount || 0} tip) credited for completed delivery #${order.orderId || id}.`,
+        body: `Payout of ₹${deliveryEarning.toFixed(2)} (+ ₹${order.tipAmount || 0} tip) credited for completed delivery #${order.orderId || id}.`,
         type: 'DELIVERY_PAYOUT',
         data: { orderId: order.orderId || id },
         isRead: false,

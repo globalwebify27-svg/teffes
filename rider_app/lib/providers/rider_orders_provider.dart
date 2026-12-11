@@ -76,10 +76,15 @@ class RiderOrdersProvider with ChangeNotifier {
     }
   }
 
-  Future<bool> acceptOrder(String orderId) async {
+  Future<bool> acceptOrder(String orderId, {double? lat, double? lng}) async {
     _error = null;
     try {
-      final res = await _api.post(ApiEndpoints.acceptOrder(orderId));
+      final data = <String, dynamic>{};
+      if (lat != null && lat != 0.0 && lng != null && lng != 0.0) {
+        data['lat'] = lat;
+        data['lng'] = lng;
+      }
+      final res = await _api.post(ApiEndpoints.acceptOrder(orderId), data: data.isNotEmpty ? data : null);
       if (res.data['success'] == true && res.data['order'] != null) {
         _activeOrder = RiderOrderModel.fromJson(res.data['order']);
         _availableOrders.removeWhere((o) => o.orderId == orderId || o.id == orderId);

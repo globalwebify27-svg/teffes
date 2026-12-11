@@ -542,7 +542,15 @@ class _RiderDashboardScreenState extends State<RiderDashboardScreen> {
                                     height: 46,
                                     child: ElevatedButton.icon(
                                       onPressed: () async {
-                                        await orders.acceptOrder(activeOrder.id);
+                                        final locProvider = context.read<RiderLocationProvider>();
+                                        if (!locProvider.hasRealFix) {
+                                          await locProvider.fetchCurrentPosition();
+                                        }
+                                        await orders.acceptOrder(
+                                          activeOrder.id,
+                                          lat: locProvider.hasRealFix ? locProvider.currentLat : null,
+                                          lng: locProvider.hasRealFix ? locProvider.currentLng : null,
+                                        );
                                         if (context.mounted) {
                                           final target = orders.activeOrder ?? activeOrder;
                                           Navigator.of(context).push(

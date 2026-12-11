@@ -1765,9 +1765,15 @@ function LiveOrdersTab({ onOrderAdvanced, storeData }: { onOrderAdvanced?: (orde
       document.addEventListener("visibilitychange", handleFocusSync);
     }
 
-    // Zero polling: live updates are driven 100% by WebSockets
+    // Safety-net fallback refresh every 30s alongside WebSockets so Delivered/status updates never stay stale
+    const fallbackTimer = setInterval(() => {
+      if (typeof document !== "undefined" && !document.hidden) {
+        fetchOrders();
+      }
+    }, 30000);
 
     return () => {
+      clearInterval(fallbackTimer);
       if (typeof window !== "undefined") {
         window.removeEventListener("focus", handleFocusSync);
         document.removeEventListener("visibilitychange", handleFocusSync);

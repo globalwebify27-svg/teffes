@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/constants/api_endpoints.dart';
@@ -15,6 +15,8 @@ class RiderLocationProvider with ChangeNotifier {
   double? _currentLng;
   final String _currentAddress = 'Fetching live GPS...';
   Timer? _telemetryTimer;
+  StreamSubscription<Position>? _positionSubscription;
+  DateTime? _lastSentAt;
   String? _activeBroadcastOrderId;
   bool _telemetryActive = false;
 
@@ -153,8 +155,8 @@ class RiderLocationProvider with ChangeNotifier {
 
       final pos = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 5),
+          accuracy: LocationAccuracy.bestForNavigation,
+          timeLimit: Duration(seconds: 12),
         ),
       );
       _currentLat = pos.latitude;
@@ -162,17 +164,31 @@ class RiderLocationProvider with ChangeNotifier {
       notifyListeners();
       return pos;
     } catch (e) {
-      try {
-        final last = await Geolocator.getLastKnownPosition();
-        if (last != null) {
-          _currentLat = last.latitude;
-          _currentLng = last.longitude;
-          notifyListeners();
-          return last;
-        }
-      } catch (_) {}
+      if (!hasRealFix) {
+        try {
+          final last = await Geolocator.getLastKnownPosition();
+          if (last != null) {
+            _currentLat = last.latitude;
+            _currentLng = last.longitude;
+            notifyListeners();
+            return last;
+          }
+        } catch (_) {}
+      }
     }
     return null;
+  }
+
+  Future<void> _sendLocationPayload(double lat, double lng, String? orderId) async {
+    if (lat == 0.0 || lng == 0.0) return;
+    _lastSentAt = DateTime.now();
+    final payload = <String, dynamic>{
+      'lat': lat,
+      'lng': lng,
+      if (orderId != null && orderId.isNotEmpty) 'orderId': orderId,
+    };
+    await _api.post(ApiEndpoints.updateLocation, data: payload);
+    debugPrint('[Rider GPS Broadcast] Lat: $lat, Lng: $lng -> Order #${orderId ?? "IDLE_ONLINE"}');
   }
 
   void startTelemetryBroadcast(String? activeOrderId, {bool dutyOnline = true}) {
@@ -182,20 +198,67 @@ class RiderLocationProvider with ChangeNotifier {
     }
 
     final normalizedOrderId = (activeOrderId != null && activeOrderId.isNotEmpty) ? activeOrderId : null;
-    if (_telemetryActive && _activeBroadcastOrderId == normalizedOrderId && _telemetryTimer != null && _telemetryTimer!.isActive) {
+    if (_telemetryActive &&
+        _activeBroadcastOrderId == normalizedOrderId &&
+        (_positionSubscription != null || (_telemetryTimer != null && _telemetryTimer!.isActive))) {
       return;
     }
 
     _telemetryActive = true;
     _activeBroadcastOrderId = normalizedOrderId;
     _telemetryTimer?.cancel();
+    _positionSubscription?.cancel();
 
-    // Initial broadcast immediately
+    // 1. Immediate initial fix & broadcast
     _broadcastCurrentLocation(normalizedOrderId);
 
-    // Periodic broadcast every 10 seconds while rider is online
+    // 2. Continuous foreground-service GPS stream (survives Google Maps / screen lock)
+    try {
+      final LocationSettings streamSettings = defaultTargetPlatform == TargetPlatform.android
+          ? AndroidSettings(
+              accuracy: LocationAccuracy.bestForNavigation,
+              distanceFilter: 10,
+              intervalDuration: const Duration(seconds: 5),
+              foregroundNotificationConfig: const ForegroundNotificationConfig(
+                notificationTitle: "TeFFe's Rider Active",
+                notificationText: 'Sharing live GPS location for active deliveries',
+                enableWakeLock: true,
+              ),
+            )
+          : const LocationSettings(
+              accuracy: LocationAccuracy.bestForNavigation,
+              distanceFilter: 10,
+            );
+
+      _positionSubscription = Geolocator.getPositionStream(locationSettings: streamSettings).listen(
+        (Position pos) async {
+          _currentLat = pos.latitude;
+          _currentLng = pos.longitude;
+          notifyListeners();
+
+          final now = DateTime.now();
+          if (_lastSentAt == null || now.difference(_lastSentAt!).inSeconds >= 4) {
+            try {
+              await _sendLocationPayload(pos.latitude, pos.longitude, _activeBroadcastOrderId);
+            } catch (e) {
+              debugPrint('[Rider GPS Stream] Send error: $e');
+            }
+          }
+        },
+        onError: (err) {
+          debugPrint('[Rider GPS Stream] Stream error: $err');
+        },
+      );
+    } catch (e) {
+      debugPrint('[Rider GPS Stream] Could not start stream: $e');
+    }
+
+    // 3. Fallback heartbeat every 10 seconds when stationary so Last GPS stays fresh
     _telemetryTimer = Timer.periodic(const Duration(seconds: 10), (_) {
-      _broadcastCurrentLocation(_activeBroadcastOrderId);
+      final sinceLast = _lastSentAt == null ? 999 : DateTime.now().difference(_lastSentAt!).inSeconds;
+      if (sinceLast >= 9) {
+        _broadcastCurrentLocation(_activeBroadcastOrderId);
+      }
     });
   }
 
@@ -210,13 +273,7 @@ class RiderLocationProvider with ChangeNotifier {
         return;
       }
 
-      final payload = <String, dynamic>{
-        'lat': _currentLat!,
-        'lng': _currentLng!,
-        if (orderId != null && orderId.isNotEmpty) 'orderId': orderId,
-      };
-      await _api.post(ApiEndpoints.updateLocation, data: payload);
-      debugPrint('[Rider GPS Broadcast] Lat: $_currentLat, Lng: $_currentLng -> Order #${orderId ?? "IDLE_ONLINE"}');
+      await _sendLocationPayload(_currentLat!, _currentLng!, orderId);
     } catch (e) {
       debugPrint('[Rider GPS Broadcast] Broadcast error: $e');
     }
@@ -225,6 +282,8 @@ class RiderLocationProvider with ChangeNotifier {
   void stopTelemetryBroadcast() {
     _telemetryActive = false;
     _activeBroadcastOrderId = null;
+    _positionSubscription?.cancel();
+    _positionSubscription = null;
     _telemetryTimer?.cancel();
     _telemetryTimer = null;
     debugPrint('[Rider GPS Broadcast] Stopped broadcast stream.');
@@ -232,6 +291,7 @@ class RiderLocationProvider with ChangeNotifier {
 
   @override
   void dispose() {
+    _positionSubscription?.cancel();
     _telemetryTimer?.cancel();
     super.dispose();
   }
