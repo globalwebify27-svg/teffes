@@ -57,6 +57,16 @@ router.post('/riders', createRider);
 router.put('/riders/:id', updateRider);
 router.delete('/riders/:id', deleteRider);
 
+// 4b. Rider APK Distribution (Super Admin Upload / Replace & Metadata)
+const {
+  handleApkMultipart,
+  getRiderAppMetadata,
+  uploadRiderAppRelease,
+} = require('../controllers/riderApp.controller');
+
+router.get('/rider-app', getRiderAppMetadata);
+router.post('/rider-app', handleApkMultipart, uploadRiderAppRelease);
+
 // 5. Customers
 router.get('/customers/export', exportPlatformCustomers);
 router.get('/customers/:phone/orders', getCustomerOrderHistory);

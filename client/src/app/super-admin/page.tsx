@@ -29,6 +29,7 @@ import PromotionalPopupsTab from "@/components/super-admin/PromotionalPopupsTab"
 import Pagination from "@/components/common/Pagination";
 import PaymentsLedgerTab from "@/components/admin/PaymentsLedgerTab";
 import CustomerOrderHistoryModal from "@/components/admin/CustomerOrderHistoryModal";
+import RiderApkCard from "@/components/admin/RiderApkCard";
 import { OrderPriceBreakdownPills } from "@/app/store-admin/page";
 
 // ─── Icon helpers ──────────────────────────────────────────────────────────────
@@ -4149,6 +4150,8 @@ function RidersTab() {
 
   return (
     <div>
+      <RiderApkCard canManage={true} />
+
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px", flexWrap: "wrap", gap: "12px" }}>
         {/* Search & Status Filter */}
         <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap", flex: 1 }}>

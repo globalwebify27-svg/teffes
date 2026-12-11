@@ -425,6 +425,10 @@ router.put('/transfers/:transferId/execute', protectStaging, requireStagingRole(
 router.post('/inventory/:storeId/:itemId/defreeze-transfer', protectStaging, requireStagingRole('storeadmin', 'superadmin'), operational.transferDefreeze);
 router.post('/inventory/:storeId/:itemId/waste', protectStaging, requireStagingRole('storeadmin', 'superadmin'), operational.recordWaste);
 
+// ─── Public Rider App APK Download Link (always serves latest APK) ──────────
+const { downloadRiderAppApk } = require('../controllers/riderApp.controller');
+router.get('/rider-app/download', downloadRiderAppApk);
+
 // ─── Super Admin & Store Admin Portals ─────────────────────────────────────
 router.use('/super-admin', require('./superAdmin.routes'));
 router.use('/store-admin', require('./storeAdmin.routes'));

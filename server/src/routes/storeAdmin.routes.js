@@ -96,6 +96,8 @@ router.patch('/returns/:id/assign-rider', assignRiderToReturnRequest);
 router.post('/returns/:id/verify-otp', verifyReturnOtp);
 
 // 7. Riders & Fleet Remittances
+const { getRiderAppMetadata } = require('../controllers/riderApp.controller');
+router.get('/rider-app', getRiderAppMetadata);
 router.get('/riders', getRiders);
 router.get('/riders/:id/tracking', getRiderTracking);
 router.get('/remittances', getStoreRemittances);

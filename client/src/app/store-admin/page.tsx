@@ -35,6 +35,7 @@ import DateFilterDropdown from "@/components/store-admin/DateFilterDropdown";
 import AdminTrackRiderModal, { TrackRiderTarget } from "@/components/store-admin/AdminTrackRiderModal";
 import PaymentsLedgerTab from "@/components/admin/PaymentsLedgerTab";
 import CustomerOrderHistoryModal from "@/components/admin/CustomerOrderHistoryModal";
+import RiderApkCard from "@/components/admin/RiderApkCard";
 
 // ─── Sidebar tabs ─────────────────────────────────────────────────────────────
 const TABS = [
@@ -7835,6 +7836,8 @@ function RidersTab({ storeId }: { storeId?: string }) {
 
   return (
     <div>
+      <RiderApkCard canManage={false} />
+
       {/* ─── RIDER PAYOUT & SURGE INCENTIVE MANAGEMENT (DAILY CONFIGURABLE) ─── */}
       <div style={{
         background: "#fff",
