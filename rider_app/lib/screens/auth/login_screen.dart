@@ -16,8 +16,8 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _emailController = TextEditingController(text: 'rider@teffes.com');
-  final _passwordController = TextEditingController(text: 'Rider@12345');
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
   bool _obscurePassword = true;
 
   @override
@@ -25,12 +25,6 @@ class _LoginScreenState extends State<LoginScreen> {
     _emailController.dispose();
     _passwordController.dispose();
     super.dispose();
-  }
-
-  void _fillDemoCredentials() {
-    _emailController.text = 'rider@teffes.com';
-    _passwordController.text = 'Rider@12345';
-    setState(() {});
   }
 
   Future<void> _handleLogin() async {

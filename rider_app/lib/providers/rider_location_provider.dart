@@ -13,6 +13,7 @@ class RiderLocationProvider with ChangeNotifier {
   String? _blockReason;
   double? _currentLat;
   double? _currentLng;
+  double _currentSpeedKmh = 0.0;
   final String _currentAddress = 'Fetching live GPS...';
   Timer? _telemetryTimer;
   StreamSubscription<Position>? _positionSubscription;
@@ -29,6 +30,7 @@ class RiderLocationProvider with ChangeNotifier {
   double get currentLng => _currentLng ?? 0.0;
   double get latitude => _currentLat ?? 0.0;
   double get longitude => _currentLng ?? 0.0;
+  double get currentSpeedKmh => _currentSpeedKmh;
   String get currentAddress => _currentAddress;
   bool get isBroadcasting => _telemetryTimer != null && _telemetryTimer!.isActive;
 
@@ -161,6 +163,7 @@ class RiderLocationProvider with ChangeNotifier {
       );
       _currentLat = pos.latitude;
       _currentLng = pos.longitude;
+      _currentSpeedKmh = (pos.speed.isFinite && pos.speed > 0.3) ? (pos.speed * 3.6) : 0.0;
       notifyListeners();
       return pos;
     } catch (e) {
@@ -234,6 +237,7 @@ class RiderLocationProvider with ChangeNotifier {
         (Position pos) async {
           _currentLat = pos.latitude;
           _currentLng = pos.longitude;
+          _currentSpeedKmh = (pos.speed.isFinite && pos.speed > 0.3) ? (pos.speed * 3.6) : 0.0;
           notifyListeners();
 
           final now = DateTime.now();

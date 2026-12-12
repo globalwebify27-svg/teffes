@@ -152,36 +152,74 @@ export default function RiderApkCard({ canManage = false }: RiderApkCardProps) {
       return;
     }
 
-    const formData = new FormData();
-    formData.append("apk", selectedFile);
-    formData.append("version", cleanVersion);
-    if (notesInput.trim()) {
-      formData.append("releaseNotes", notesInput.trim());
-    }
-
     setUploading(true);
     setUploadProgress(0);
     try {
-      const res = await api.post<{ success: boolean; message?: string; release: RiderApkRelease }>(
-        "/super-admin/rider-app",
-        formData,
+      // Upload in 600 KB chunks so proxy/Nginx body size limits (e.g. 1 MB -> HTTP 413) are never hit
+      const CHUNK_SIZE = 600 * 1024;
+      const totalChunks = Math.max(1, Math.ceil(selectedFile.size / CHUNK_SIZE));
+
+      const initRes = await api.post<{ success: boolean; uploadId: string }>(
+        "/super-admin/rider-app/chunk-init",
         {
-          headers: { "Content-Type": "multipart/form-data" },
-          timeout: 300000,
-          onUploadProgress: (evt) => {
-            if (evt.total && evt.total > 0) {
-              setUploadProgress(Math.min(99, Math.round((evt.loaded * 100) / evt.total)));
-            }
-          },
+          fileName: selectedFile.name,
+          fileSizeBytes: selectedFile.size,
+          totalChunks,
+          version: cleanVersion,
+          releaseNotes: notesInput.trim(),
         }
       );
 
-      if (res.data?.success && res.data.release) {
+      const uploadId = initRes.data?.uploadId;
+      if (!initRes.data?.success || !uploadId) {
+        throw new Error("Could not start APK upload session.");
+      }
+
+      for (let i = 0; i < totalChunks; i++) {
+        const start = i * CHUNK_SIZE;
+        const end = Math.min(selectedFile.size, start + CHUNK_SIZE);
+        const blob = selectedFile.slice(start, end);
+
+        const chunkForm = new FormData();
+        chunkForm.append("uploadId", uploadId);
+        chunkForm.append("chunkIndex", String(i));
+        chunkForm.append("chunk", blob, `${selectedFile.name}.part${i}`);
+
+        let uploadedChunk = false;
+        for (let attempt = 0; attempt < 2 && !uploadedChunk; attempt++) {
+          try {
+            await api.post("/super-admin/rider-app/chunk", chunkForm, {
+              headers: { "Content-Type": "multipart/form-data" },
+              timeout: 60000,
+            });
+            uploadedChunk = true;
+          } catch (chunkErr) {
+            if (attempt === 1) throw chunkErr;
+          }
+        }
+
+        setUploadProgress(Math.min(97, Math.round(((i + 1) / totalChunks) * 97)));
+      }
+
+      setUploadProgress(98);
+      const completeRes = await api.post<{
+        success: boolean;
+        message?: string;
+        release: RiderApkRelease;
+      }>(
+        "/super-admin/rider-app/chunk-complete",
+        { uploadId },
+        { timeout: 300000 }
+      );
+
+      if (completeRes.data?.success && completeRes.data.release) {
         setUploadProgress(100);
-        setRelease(res.data.release);
+        setRelease(completeRes.data.release);
         setShowUploadForm(false);
         setSelectedFile(null);
-        toast.success(res.data.message || `Rider APK v${res.data.release.version} published!`);
+        toast.success(
+          completeRes.data.message || `Rider APK v${completeRes.data.release.version} published!`
+        );
       }
     } catch (err: any) {
       const msg = err?.response?.data?.message || err?.message || "Failed to upload Rider APK.";

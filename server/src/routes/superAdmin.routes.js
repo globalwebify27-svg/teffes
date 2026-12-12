@@ -60,12 +60,19 @@ router.delete('/riders/:id', deleteRider);
 // 4b. Rider APK Distribution (Super Admin Upload / Replace & Metadata)
 const {
   handleApkMultipart,
+  handleChunkMultipart,
   getRiderAppMetadata,
   uploadRiderAppRelease,
+  initRiderApkChunkUpload,
+  uploadRiderApkChunk,
+  completeRiderApkChunkUpload,
 } = require('../controllers/riderApp.controller');
 
 router.get('/rider-app', getRiderAppMetadata);
 router.post('/rider-app', handleApkMultipart, uploadRiderAppRelease);
+router.post('/rider-app/chunk-init', initRiderApkChunkUpload);
+router.post('/rider-app/chunk', handleChunkMultipart, uploadRiderApkChunk);
+router.post('/rider-app/chunk-complete', completeRiderApkChunkUpload);
 
 // 5. Customers
 router.get('/customers/export', exportPlatformCustomers);

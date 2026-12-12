@@ -289,8 +289,8 @@ class RiderOrdersProvider with ChangeNotifier {
   }) async {
     try {
       final res = await _api.post(ApiEndpoints.riderSosAlert, data: {
-        'lat': lat ?? 23.3441,
-        'lng': lng ?? 85.3096,
+        if (lat != null && lat != 0.0) 'lat': lat,
+        if (lng != null && lng != 0.0) 'lng': lng,
         'activeOrderId': activeOrderId ?? _activeOrder?.orderId,
         'reason': reason ?? 'Rider pressed SOS Emergency button',
       });

@@ -53,7 +53,15 @@ class _RiderDashboardScreenState extends State<RiderDashboardScreen> {
           ElevatedButton(
             onPressed: () async {
               Navigator.of(ctx).pop();
-              final result = await context.read<RiderOrdersProvider>().triggerSosAlert();
+              final ordersProv = context.read<RiderOrdersProvider>();
+              final locProv = context.read<RiderLocationProvider>();
+              if (!locProv.hasRealFix) {
+                await locProv.fetchCurrentPosition();
+              }
+              final result = await ordersProv.triggerSosAlert(
+                lat: locProv.hasRealFix ? locProv.currentLat : null,
+                lng: locProv.hasRealFix ? locProv.currentLng : null,
+              );
               if (context.mounted) {
                 _showSosTriggeredSheet(context, result);
               }

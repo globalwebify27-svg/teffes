@@ -1,4 +1,6 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/constants/app_colors.dart';
@@ -13,6 +15,35 @@ class DeliveryNavigationScreen extends StatelessWidget {
   final RiderOrder order;
 
   const DeliveryNavigationScreen({super.key, required this.order});
+
+  /// Compute live remaining distance and ETA from active GPS & customer coordinates.
+  static ({String distanceLabel, String etaLabel}) computeRouteMetrics({
+    required bool hasFix,
+    required double riderLat,
+    required double riderLng,
+    required double speedKmh,
+    double? customerLat,
+    double? customerLng,
+  }) {
+    if (!hasFix ||
+        customerLat == null ||
+        customerLng == null ||
+        customerLat == 0.0 ||
+        customerLng == 0.0) {
+      return (distanceLabel: 'GPS route active', etaLabel: 'ETA: Live');
+    }
+    final meters = Geolocator.distanceBetween(riderLat, riderLng, customerLat, customerLng);
+    final distKm = meters / 1000.0;
+    final distText = distKm >= 1.0
+        ? '${distKm.toStringAsFixed(1)} km remaining'
+        : '${meters.round()} m remaining';
+    final effectiveKmPerMin = speedKmh >= 8.0 ? (speedKmh / 60.0) : 0.35;
+    final mins = math.max(1, (distKm / effectiveKmPerMin).round());
+    return (
+      distanceLabel: distText,
+      etaLabel: 'ETA: ~$mins ${mins == 1 ? 'min' : 'mins'}',
+    );
+  }
 
   Future<void> _callCustomer(BuildContext context) async {
     final cleanPhone = order.customerPhone.replaceAll(RegExp(r'\D'), '');
@@ -134,6 +165,15 @@ class DeliveryNavigationScreen extends StatelessWidget {
       context.read<RiderLocationProvider>().startTelemetryBroadcast(order.orderId);
     });
 
+    final routeMetrics = computeRouteMetrics(
+      hasFix: locationProvider.hasRealFix,
+      riderLat: locationProvider.latitude,
+      riderLng: locationProvider.longitude,
+      speedKmh: locationProvider.currentSpeedKmh,
+      customerLat: order.customerLat,
+      customerLng: order.customerLng,
+    );
+
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
@@ -211,9 +251,9 @@ class DeliveryNavigationScreen extends StatelessWidget {
                           ],
                         ),
                       ),
-                      const Text(
-                        'ETA: ~8 mins',
-                        style: TextStyle(
+                      Text(
+                        routeMetrics.etaLabel,
+                        style: const TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w700,
                           color: Colors.white,
@@ -268,9 +308,9 @@ class DeliveryNavigationScreen extends StatelessWidget {
                               ],
                             ),
                             const SizedBox(height: 4),
-                            const Text(
-                              '1.4 km remaining',
-                              style: TextStyle(fontSize: 11, color: Colors.white, fontWeight: FontWeight.w700),
+                            Text(
+                              routeMetrics.distanceLabel,
+                              style: const TextStyle(fontSize: 11, color: Colors.white, fontWeight: FontWeight.w700),
                             ),
                           ],
                         ),
@@ -299,12 +339,14 @@ class DeliveryNavigationScreen extends StatelessWidget {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        'Lat: ${locationProvider.latitude.toStringAsFixed(4)}, Lon: ${locationProvider.longitude.toStringAsFixed(4)}',
+                        locationProvider.hasRealFix
+                            ? 'Lat: ${locationProvider.latitude.toStringAsFixed(4)}, Lon: ${locationProvider.longitude.toStringAsFixed(4)}'
+                            : 'Fetching live GPS fix...',
                         style: const TextStyle(fontSize: 11, color: Colors.white60),
                       ),
-                      const Text(
-                        'Speed: 24 km/h',
-                        style: TextStyle(fontSize: 11, color: Colors.white60, fontWeight: FontWeight.w600),
+                      Text(
+                        'Speed: ${locationProvider.currentSpeedKmh.round()} km/h',
+                        style: const TextStyle(fontSize: 11, color: Colors.white60, fontWeight: FontWeight.w600),
                       ),
                     ],
                   ),

@@ -128,14 +128,54 @@ class RiderOrderModel {
 
     Map<String, dynamic> custMap = {};
     if (json['customer'] is Map<String, dynamic>) {
-      custMap = json['customer'];
-    } else {
-      custMap = {
-        'name': 'Customer',
-        'phone': '',
-        'address': json['shippingAddress'] ?? 'Ranchi',
-      };
+      custMap = Map<String, dynamic>.from(json['customer'] as Map<String, dynamic>);
+    } else if (json['customer'] is Map) {
+      custMap = Map<String, dynamic>.from(json['customer'] as Map);
     }
+
+    final Map<String, dynamic>? deliveryAddr = json['deliveryAddress'] is Map
+        ? Map<String, dynamic>.from(json['deliveryAddress'] as Map)
+        : null;
+    final Map<String, dynamic>? shippingAddr = json['shippingAddress'] is Map
+        ? Map<String, dynamic>.from(json['shippingAddress'] as Map)
+        : null;
+
+    double? parseCoord(dynamic v) {
+      if (v is num) {
+        final d = v.toDouble();
+        return d == 0.0 ? null : d;
+      }
+      if (v is String && v.trim().isNotEmpty) {
+        final d = double.tryParse(v.trim());
+        return (d == null || d == 0.0) ? null : d;
+      }
+      return null;
+    }
+
+    final resolvedLat = parseCoord(custMap['lat']) ??
+        parseCoord(deliveryAddr?['lat']) ??
+        parseCoord(shippingAddr?['lat']) ??
+        parseCoord(json['customerLat']);
+    final resolvedLng = parseCoord(custMap['lng']) ??
+        parseCoord(deliveryAddr?['lng']) ??
+        parseCoord(shippingAddr?['lng']) ??
+        parseCoord(json['customerLng']);
+
+    if (resolvedLat != null && resolvedLng != null) {
+      custMap['lat'] = resolvedLat;
+      custMap['lng'] = resolvedLng;
+    }
+
+    final rawCustAddr = custMap['address']?.toString().trim() ?? '';
+    if (rawCustAddr.isEmpty) {
+      custMap['address'] = deliveryAddr?['formattedAddress']?.toString() ??
+          deliveryAddr?['address']?.toString() ??
+          shippingAddr?['formattedAddress']?.toString() ??
+          (json['shippingAddress'] is String ? json['shippingAddress'].toString() : null) ??
+          'Ranchi';
+    }
+    custMap['name'] ??= 'Customer';
+    custMap['phone'] ??= json['receiverPhone'] ?? '';
 
     final bool isReturnOrder = json['isReturn'] == true ||
         json['orderType'] == 'return' ||
