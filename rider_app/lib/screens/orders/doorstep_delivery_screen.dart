@@ -31,6 +31,11 @@ class _DoorstepDeliveryScreenState extends State<DoorstepDeliveryScreen> {
   final FocusNode _fn3 = FocusNode();
   final FocusNode _fn4 = FocusNode();
 
+  final FocusNode _keyFn1 = FocusNode();
+  final FocusNode _keyFn2 = FocusNode();
+  final FocusNode _keyFn3 = FocusNode();
+  final FocusNode _keyFn4 = FocusNode();
+
   final TextEditingController _cashReceivedController = TextEditingController();
   double _changeToReturn = 0.0;
   bool _isSubmitting = false;
@@ -65,6 +70,10 @@ class _DoorstepDeliveryScreenState extends State<DoorstepDeliveryScreen> {
     _fn2.dispose();
     _fn3.dispose();
     _fn4.dispose();
+    _keyFn1.dispose();
+    _keyFn2.dispose();
+    _keyFn3.dispose();
+    _keyFn4.dispose();
     _cashReceivedController.dispose();
     super.dispose();
   }
@@ -370,6 +379,7 @@ class _DoorstepDeliveryScreenState extends State<DoorstepDeliveryScreen> {
   Widget _buildOtpSquare({
     required TextEditingController controller,
     required FocusNode focusNode,
+    required FocusNode keyFocusNode,
     FocusNode? nextFocus,
     FocusNode? prevFocus,
   }) {
@@ -398,10 +408,10 @@ class _DoorstepDeliveryScreenState extends State<DoorstepDeliveryScreen> {
               ]
             : null,
       ),
-      child: RawKeyboardListener(
-        focusNode: FocusNode(),
-        onKey: (event) {
-          if (event is RawKeyDownEvent &&
+      child: KeyboardListener(
+        focusNode: keyFocusNode,
+        onKeyEvent: (event) {
+          if (event is KeyDownEvent &&
               event.logicalKey == LogicalKeyboardKey.backspace &&
               controller.text.isEmpty &&
               prevFocus != null) {
@@ -605,13 +615,13 @@ class _DoorstepDeliveryScreenState extends State<DoorstepDeliveryScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      _buildOtpSquare(controller: _box1, focusNode: _fn1, nextFocus: _fn2),
+                      _buildOtpSquare(controller: _box1, focusNode: _fn1, keyFocusNode: _keyFn1, nextFocus: _fn2),
                       const SizedBox(width: 12),
-                      _buildOtpSquare(controller: _box2, focusNode: _fn2, nextFocus: _fn3, prevFocus: _fn1),
+                      _buildOtpSquare(controller: _box2, focusNode: _fn2, keyFocusNode: _keyFn2, nextFocus: _fn3, prevFocus: _fn1),
                       const SizedBox(width: 12),
-                      _buildOtpSquare(controller: _box3, focusNode: _fn3, nextFocus: _fn4, prevFocus: _fn2),
+                      _buildOtpSquare(controller: _box3, focusNode: _fn3, keyFocusNode: _keyFn3, nextFocus: _fn4, prevFocus: _fn2),
                       const SizedBox(width: 12),
-                      _buildOtpSquare(controller: _box4, focusNode: _fn4, prevFocus: _fn3),
+                      _buildOtpSquare(controller: _box4, focusNode: _fn4, keyFocusNode: _keyFn4, prevFocus: _fn3),
                     ],
                   ),
                 ],

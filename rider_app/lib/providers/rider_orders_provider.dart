@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import '../core/constants/api_endpoints.dart';
 import '../core/network/api_client.dart';
@@ -164,10 +165,25 @@ class RiderOrdersProvider with ChangeNotifier {
         return true;
       } else {
         _error = res.data['message'] ?? 'OTP verification failed';
+        notifyListeners();
         return false;
       }
+    } on DioException catch (e) {
+      final serverMsg = e.response?.data is Map ? e.response?.data['message']?.toString() : null;
+      if (serverMsg != null && serverMsg.isNotEmpty) {
+        _error = serverMsg;
+      } else if (e.type == DioExceptionType.connectionTimeout ||
+          e.type == DioExceptionType.receiveTimeout ||
+          e.type == DioExceptionType.connectionError) {
+        _error = 'Network timeout while verifying OTP. Check internet and try again.';
+      } else {
+        _error = 'OTP verification failed (${e.response?.statusCode ?? e.type.name}). Please check code and try again.';
+      }
+      notifyListeners();
+      return false;
     } catch (e) {
       _error = 'OTP verification failed. Please ask customer to re-check code.';
+      notifyListeners();
       return false;
     }
   }

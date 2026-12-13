@@ -447,7 +447,10 @@ const acceptOrder = async (req, res, next) => {
 
     if (!order) return res.status(404).json({ success: false, message: 'Order or return ticket not found' });
 
-    const randomOtp = Math.floor(1000 + Math.random() * 9000).toString();
+    const randomOtp =
+      order.deliveryOtp && String(order.deliveryOtp).trim()
+        ? String(order.deliveryOtp).trim()
+        : Math.floor(1000 + Math.random() * 9000).toString();
 
     const bodyLat = Number(req.body?.lat);
     const bodyLng = Number(req.body?.lng);

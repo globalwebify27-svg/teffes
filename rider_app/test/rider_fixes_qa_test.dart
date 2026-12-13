@@ -4,8 +4,10 @@ import 'package:provider/provider.dart';
 import 'package:rider_app/models/rider_order_model.dart';
 import 'package:rider_app/providers/rider_auth_provider.dart';
 import 'package:rider_app/providers/rider_location_provider.dart';
+import 'package:rider_app/providers/rider_orders_provider.dart';
 import 'package:rider_app/screens/auth/login_screen.dart';
 import 'package:rider_app/screens/orders/delivery_navigation_screen.dart';
+import 'package:rider_app/screens/orders/doorstep_delivery_screen.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -103,5 +105,37 @@ void main() {
     expect(fields[1].controller?.text ?? '', isEmpty);
     expect(find.text('rider@teffes.com'), findsNothing);
     expect(find.text('Rider@12345'), findsNothing);
+  });
+
+  testWidgets('DoorstepDeliveryScreen enters 4-digit OTP without focus leak or crash',
+      (WidgetTester tester) async {
+    final sampleOrder = RiderOrderModel.fromJson({
+      '_id': 'ORD-OTP-1',
+      'orderId': 'TEF-OTP-1',
+      'status': 'Out for Delivery',
+      'amount': 250,
+      'paymentMethod': 'Cash on Delivery',
+      'customer': {'name': 'Sheetal', 'phone': '9000000001', 'address': 'Ratu Road'},
+      'items': [],
+    });
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider(
+        create: (_) => RiderOrdersProvider(),
+        child: MaterialApp(home: DoorstepDeliveryScreen(order: sampleOrder)),
+      ),
+    );
+
+    final fields = find.byType(TextField);
+    expect(fields, findsNWidgets(5)); // 4 OTP boxes + 1 COD cash input
+    await tester.enterText(fields.at(0), '4');
+    await tester.enterText(fields.at(1), '8');
+    await tester.enterText(fields.at(2), '2');
+    await tester.enterText(fields.at(3), '1');
+    await tester.pump();
+    expect(find.text('4'), findsOneWidget);
+    expect(find.text('8'), findsOneWidget);
+    expect(find.text('2'), findsOneWidget);
+    expect(find.text('1'), findsOneWidget);
   });
 }

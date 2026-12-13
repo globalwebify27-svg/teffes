@@ -740,8 +740,14 @@ function DashboardTab({ setActiveTab }: { setActiveTab: (t: string) => void }) {
   const [latestOrders, setLatestOrders] = useState<any[]>(cachedStoreDashboardData?.range === "all" ? cachedStoreDashboardData.latestOrders : []);
   const [loading, setLoading] = useState(!cachedStoreDashboardData || cachedStoreDashboardData?.range !== "all");
 
-  const loadData = (range = timeRange, start = customStartDate, end = customEndDate, p = dashboardPage) => {
-    if (!cachedStoreDashboardData || cachedStoreDashboardData.range !== range || cachedStoreDashboardData.page !== p) {
+  const loadData = (
+    range = timeRange,
+    start = customStartDate,
+    end = customEndDate,
+    p = dashboardPage,
+    silent = false
+  ) => {
+    if (!silent && (!cachedStoreDashboardData || cachedStoreDashboardData.range !== range || cachedStoreDashboardData.page !== p)) {
       setLoading(true);
     }
     api.get<{
@@ -787,7 +793,7 @@ function DashboardTab({ setActiveTab }: { setActiveTab: (t: string) => void }) {
     loadData(timeRange, customStartDate, customEndDate, dashboardPage);
     const socket = getSocket();
     const handleUpdate = () => {
-      loadData(timeRange, customStartDate, customEndDate, dashboardPage);
+      loadData(timeRange, customStartDate, customEndDate, dashboardPage, true);
     };
     socket.on("orders:refreshed", handleUpdate);
     socket.on("order:created", handleUpdate);
@@ -795,9 +801,11 @@ function DashboardTab({ setActiveTab }: { setActiveTab: (t: string) => void }) {
     socket.on("order:status_changed", handleUpdate);
     socket.on("inventory:updated", handleUpdate);
 
-    // 60-second backup polling
+    // 60-second silent backup polling (keeps scroll position intact)
     const pollTimer = setInterval(() => {
-      loadData(timeRange, customStartDate, customEndDate, dashboardPage);
+      if (typeof document === "undefined" || !document.hidden) {
+        loadData(timeRange, customStartDate, customEndDate, dashboardPage, true);
+      }
     }, 60000);
 
     return () => {
@@ -1522,9 +1530,12 @@ function LiveOrdersTab({ onOrderAdvanced, storeData }: { onOrderAdvanced?: (orde
     targetPage = pageRef.current,
     targetFilter = filterRef.current,
     targetArea = areaFilterRef.current,
-    targetDate = dateFilterRef.current
+    targetDate = dateFilterRef.current,
+    silent = true
   ) => {
-    setLoading(true);
+    if (!silent) {
+      setLoading(true);
+    }
     api.get<{
       success: boolean;
       orders: any[];
@@ -1558,12 +1569,12 @@ function LiveOrdersTab({ onOrderAdvanced, storeData }: { onOrderAdvanced?: (orde
   // Reset pagination to page 1 whenever filters change and fetch from backend
   useEffect(() => {
     setPage(1);
-    fetchOrders(1, filter, areaFilter, dateFilter);
+    fetchOrders(1, filter, areaFilter, dateFilter, false);
   }, [filter, areaFilter, dateFilter, fetchOrders]);
 
   const handlePageChange = (newPage: number) => {
     setPage(newPage);
-    fetchOrders(newPage, filter, areaFilter, dateFilter);
+    fetchOrders(newPage, filter, areaFilter, dateFilter, false);
   };
 
   // Detected areas / pincodes from orders

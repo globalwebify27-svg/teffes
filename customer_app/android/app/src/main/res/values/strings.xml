@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="app_name">TeFFe\'s</string>
     <!-- Replace with client Google Maps Android API Key in production -->
     <string name="google_maps_key">AIzaSyB_ZC0cTMgCcoLByus4krDNd4RA27qnjMs</string>
 </resources>
