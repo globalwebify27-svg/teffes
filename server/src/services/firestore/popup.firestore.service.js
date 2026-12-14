@@ -8,11 +8,73 @@ const { getDb } = require('../../lib/firestore');
 const POPUPS_COLLECTION = 'promotional_popups';
 
 /**
+ * Parses a popup schedule timestamp; assumes IST (+05:30) if no timezone offset is present.
+ */
+function parsePopupTimestamp(val) {
+  if (!val) return null;
+  if (typeof val?.toDate === 'function') {
+    try { return val.toDate(); } catch (_) {}
+  }
+  const str = String(val).trim();
+  if (!str) return null;
+  const hasExplicitTz = /([zZ]|[+\-]\d{2}:?\d{2})$/.test(str);
+  const normalized = !hasExplicitTz && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(str)
+    ? `${str}+05:30`
+    : str;
+  const parsed = new Date(normalized);
+  return isNaN(parsed.getTime()) ? null : parsed;
+}
+
+const VALID_AUDIENCES = new Set(['ALL', 'GUEST', 'LOGGED_IN', 'BRONZE', 'SILVER', 'GOLD', 'PLATINUM']);
+const TIER_AUDIENCES = new Set(['BRONZE', 'SILVER', 'GOLD', 'PLATINUM']);
+
+/**
+ * Normalizes single string, comma-separated string, or array of audiences into a clean deduplicated array.
+ */
+function normalizeTargetAudiences(targetAudiences, targetAudience) {
+  const rawList = Array.isArray(targetAudiences) && targetAudiences.length > 0
+    ? targetAudiences
+    : typeof targetAudience === 'string' && targetAudience.trim()
+      ? targetAudience.split(',')
+      : [];
+
+  const cleaned = Array.from(
+    new Set(
+      rawList
+        .map((v) => String(v || '').trim().toUpperCase())
+        .filter((v) => VALID_AUDIENCES.has(v))
+    )
+  );
+
+  if (cleaned.length === 0 || cleaned.includes('ALL')) {
+    return ['ALL'];
+  }
+  return cleaned;
+}
+
+/**
+ * Evaluates whether a visitor/customer matches any of a pop-up's target audiences.
+ */
+function isPopupEligibleForUser(audiences = ['ALL'], { userTier = 'BRONZE', isLoggedIn = false } = {}) {
+  const list = Array.isArray(audiences) && audiences.length > 0 ? audiences : ['ALL'];
+  if (list.includes('ALL')) return true;
+
+  const upperTier = String(userTier || 'BRONZE').trim().toUpperCase();
+  return list.some((aud) => {
+    if (aud === 'GUEST') return !isLoggedIn;
+    if (aud === 'LOGGED_IN') return isLoggedIn;
+    if (TIER_AUDIENCES.has(aud)) return isLoggedIn && upperTier === aud;
+    return false;
+  });
+}
+
+/**
  * Normalizes a pop-up document from Firestore.
  */
 function normalizePopup(doc) {
   if (!doc || !doc.exists) return null;
   const data = doc.data();
+  const targetAudiences = normalizeTargetAudiences(data.targetAudiences, data.targetAudience);
   return {
     id: doc.id,
     _id: doc.id,
@@ -21,9 +83,10 @@ function normalizePopup(doc) {
     message: data.message || '',
     imageUrl: data.imageUrl || '',
     ctaText: data.ctaText || 'Shop Now',
-    ctaLink: data.ctaLink || '/categories',
+    ctaLink: data.ctaLink || '/category',
     couponCode: data.couponCode || '',
-    targetAudience: data.targetAudience || 'ALL', // 'ALL' | 'GUEST' | 'LOGGED_IN' | 'BRONZE' | 'SILVER' | 'GOLD' | 'PLATINUM'
+    targetAudiences,
+    targetAudience: targetAudiences.join(','), // Backwards-compatible string representation
     startDate: data.startDate || null,
     endDate: data.endDate || null,
     frequency: data.frequency || 'ONCE_PER_DAY', // 'ONCE_PER_DAY' | 'ONCE_PER_SESSION' | 'ALWAYS'
@@ -71,25 +134,19 @@ async function getActivePopups(options = {}) {
     const p = normalizePopup(doc);
     if (!p) return;
 
-    // Check date range
+    // Check date range (timezone-less datetime strings default to IST +05:30)
     if (p.startDate) {
-      const start = new Date(p.startDate);
-      if (now < start) return;
+      const start = parsePopupTimestamp(p.startDate);
+      if (start && now < start) return;
     }
     if (p.endDate) {
-      const end = new Date(p.endDate);
-      if (now > end) return;
+      const end = parsePopupTimestamp(p.endDate);
+      if (end && now > end) return;
     }
 
-    // Check audience targeting
-    if (p.targetAudience === 'GUEST' && isLoggedIn) return;
-    if (p.targetAudience === 'LOGGED_IN' && !isLoggedIn) return;
-
-    // Tier specific targeting
-    const tierOrder = ['BRONZE', 'SILVER', 'GOLD', 'PLATINUM'];
-    if (tierOrder.includes(p.targetAudience)) {
-      if (!isLoggedIn) return;
-      if (p.targetAudience !== userTier.toUpperCase()) return;
+    // Check multi-select / backwards-compatible audience targeting
+    if (!isPopupEligibleForUser(p.targetAudiences, { userTier, isLoggedIn })) {
+      return;
     }
 
     validPopups.push(p);
@@ -119,15 +176,17 @@ async function createPopup(data) {
   const docRef = db.collection(POPUPS_COLLECTION).doc();
   const now = new Date().toISOString();
 
+  const normalizedAudiences = normalizeTargetAudiences(data.targetAudiences, data.targetAudience);
   const payload = {
     title: (data.title || '').trim(),
     subtitle: (data.subtitle || '').trim(),
     message: (data.message || '').trim(),
     imageUrl: (data.imageUrl || '').trim(),
     ctaText: (data.ctaText || 'Shop Now').trim(),
-    ctaLink: (data.ctaLink || '/categories').trim(),
+    ctaLink: (data.ctaLink || '/category').trim(),
     couponCode: (data.couponCode || '').trim().toUpperCase(),
-    targetAudience: data.targetAudience || 'ALL',
+    targetAudiences: normalizedAudiences,
+    targetAudience: normalizedAudiences.join(','),
     startDate: data.startDate || null,
     endDate: data.endDate || null,
     frequency: data.frequency || 'ONCE_PER_DAY',
@@ -165,7 +224,11 @@ async function updatePopup(id, updates) {
   if (updates.ctaText !== undefined) payload.ctaText = String(updates.ctaText).trim();
   if (updates.ctaLink !== undefined) payload.ctaLink = String(updates.ctaLink).trim();
   if (updates.couponCode !== undefined) payload.couponCode = String(updates.couponCode).trim().toUpperCase();
-  if (updates.targetAudience !== undefined) payload.targetAudience = updates.targetAudience;
+  if (updates.targetAudiences !== undefined || updates.targetAudience !== undefined) {
+    const normalizedAudiences = normalizeTargetAudiences(updates.targetAudiences, updates.targetAudience);
+    payload.targetAudiences = normalizedAudiences;
+    payload.targetAudience = normalizedAudiences.join(',');
+  }
   if (updates.startDate !== undefined) payload.startDate = updates.startDate;
   if (updates.endDate !== undefined) payload.endDate = updates.endDate;
   if (updates.frequency !== undefined) payload.frequency = updates.frequency;
@@ -193,6 +256,9 @@ async function deletePopup(id) {
 }
 
 module.exports = {
+  parsePopupTimestamp,
+  normalizeTargetAudiences,
+  isPopupEligibleForUser,
   getAllPopups,
   getActivePopups,
   getPopupById,

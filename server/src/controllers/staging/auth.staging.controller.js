@@ -21,6 +21,7 @@ const {
 } = require('../../services/firestore/user.firestore.service');
 const { signAccessToken } = require('../../utils/jwt');
 const { getAuthInstance } = require('../../config/firebase');
+const { calculateCustomerMonthlyTier } = require('../../utils/tierCalculator');
 
 /**
  * POST /api/staging/auth/firebase-login
@@ -133,9 +134,22 @@ const adminLogin = async (req, res, next) => {
  * GET /api/staging/auth/me
  */
 const getMe = async (req, res) => {
+  let enrichedUser = req.user;
+  if (req.user && (!req.user.role || req.user.role === 'customer')) {
+    try {
+      const tierInfo = await calculateCustomerMonthlyTier(req.user);
+      enrichedUser = {
+        ...req.user,
+        loyaltyTier: tierInfo.tier,
+        tier: tierInfo.tier,
+        monthlySpend: tierInfo.monthlySpend,
+        tierThresholds: tierInfo.thresholds,
+      };
+    } catch (_) {}
+  }
   return res.status(200).json({
     success: true,
-    user: req.user,
+    user: enrichedUser,
   });
 };
 

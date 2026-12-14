@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from "react";
 import { Product } from "./products";
 import { isAuthenticated } from "./auth";
 import { useRouter } from "next/navigation";
@@ -21,6 +21,12 @@ export interface AppliedCouponInfo {
   minOrderAmount?: number;
   discountAmount: number;
   description?: string;
+}
+
+export interface CouponDeliveryContext {
+  isPickup?: boolean;
+  deliveryFee?: number;
+  storeId?: string;
 }
 
 interface CartContextType {
@@ -45,7 +51,8 @@ interface CartContextType {
   couponCode: string;
   couponError: string;
   isApplyingCoupon: boolean;
-  applyCoupon: (code: string) => Promise<{ success: boolean; message: string; discount?: number }>;
+  applyCoupon: (code: string, context?: CouponDeliveryContext) => Promise<{ success: boolean; message: string; discount?: number }>;
+  syncCouponContext: (context: CouponDeliveryContext) => void;
   removeCoupon: () => void;
 }
 
@@ -248,74 +255,146 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const deliveryFee = subtotal === 0 || subtotal >= FREE_DELIVERY_THRESHOLD ? 0 : STANDARD_DELIVERY_FEE;
   const total = Math.max(0, subtotal + deliveryFee - couponDiscount);
   const totalItemsCount = items.reduce((sum, item) => sum + item.quantity, 0);
+  const couponContextRef = useRef<CouponDeliveryContext>({});
 
   // Apply Coupon method
-  const applyCoupon = async (code: string): Promise<{ success: boolean; message: string; discount?: number }> => {
-    const cleanCode = code.trim().toUpperCase();
-    if (!cleanCode) {
-      const msg = "Please enter a coupon code.";
-      setCouponError(msg);
-      return { success: false, message: msg };
-    }
-
-    // Business rule: Only one coupon can be applied per order.
-    if (appliedCoupon && appliedCoupon.code !== cleanCode) {
-      const msg = "Only one coupon can be applied per order. Please remove the existing coupon first.";
-      setCouponError(msg);
-      return { success: false, message: msg };
-    }
-
-    if (subtotal <= 0) {
-      const msg = "Your cart is empty. Please add items to apply a coupon.";
-      setCouponError(msg);
-      return { success: false, message: msg };
-    }
-
-    setIsApplyingCoupon(true);
-    setCouponError("");
-
-    try {
-      const res = await api.post("/coupons/apply", {
-        code: cleanCode,
-        cartTotal: subtotal,
-      });
-
-      if (res.data.success) {
-        const c = res.data.coupon || {};
-        const discountVal = Number(res.data.discount) || 0;
-        const couponInfo: AppliedCouponInfo = {
-          code: c.code || cleanCode,
-          discountType: c.discountType || res.data.discountType || "percentage",
-          discountValue: c.discountValue !== undefined ? c.discountValue : res.data.discountValue || 0,
-          maxDiscountAmount: c.maxDiscountAmount !== undefined ? c.maxDiscountAmount : res.data.maxDiscountAmount,
-          minOrderAmount: c.minOrderAmount !== undefined ? c.minOrderAmount : res.data.minOrderAmount || 0,
-          discountAmount: discountVal,
-          description: c.description || res.data.message || "",
-        };
-
-        setAppliedCoupon(couponInfo);
-        setCouponDiscount(discountVal);
-        setCouponError("");
-        return { success: true, message: res.data.message || "Coupon applied successfully!", discount: discountVal };
-      } else {
-        const msg = res.data.message || "Failed to apply coupon.";
+  const applyCoupon = useCallback(
+    async (
+      code: string,
+      context?: CouponDeliveryContext
+    ): Promise<{ success: boolean; message: string; discount?: number }> => {
+      if (context) {
+        couponContextRef.current = { ...couponContextRef.current, ...context };
+      }
+      const cleanCode = code.trim().toUpperCase();
+      if (!cleanCode) {
+        const msg = "Please enter a coupon code.";
         setCouponError(msg);
         return { success: false, message: msg };
       }
-    } catch (err: any) {
-      const msg = err.response?.data?.message || err.message || "Failed to apply coupon.";
-      setCouponError(msg);
-      return { success: false, message: msg };
-    } finally {
-      setIsApplyingCoupon(false);
-    }
-  };
 
-  const removeCoupon = () => {
+      // Business rule: Only one coupon can be applied per order.
+      if (appliedCoupon && appliedCoupon.code !== cleanCode) {
+        const msg = "Only one coupon can be applied per order. Please remove the existing coupon first.";
+        setCouponError(msg);
+        return { success: false, message: msg };
+      }
+
+      if (subtotal <= 0) {
+        const msg = "Your cart is empty. Please add items to apply a coupon.";
+        setCouponError(msg);
+        return { success: false, message: msg };
+      }
+
+      setIsApplyingCoupon(true);
+      setCouponError("");
+
+      try {
+        const res = await api.post("/coupons/apply", {
+          code: cleanCode,
+          cartTotal: subtotal,
+          isPickup: couponContextRef.current.isPickup,
+          deliveryFee: couponContextRef.current.deliveryFee,
+          storeId: couponContextRef.current.storeId,
+        });
+
+        if (res.data.success) {
+          const c = res.data.coupon || {};
+          const discountVal = Number(res.data.discount) || 0;
+          const couponInfo: AppliedCouponInfo = {
+            code: c.code || cleanCode,
+            discountType: c.discountType || res.data.discountType || "percentage",
+            discountValue: c.discountValue !== undefined ? c.discountValue : res.data.discountValue || 0,
+            maxDiscountAmount: c.maxDiscountAmount !== undefined ? c.maxDiscountAmount : res.data.maxDiscountAmount,
+            minOrderAmount: c.minOrderAmount !== undefined ? c.minOrderAmount : res.data.minOrderAmount || 0,
+            discountAmount: discountVal,
+            description: c.description || res.data.message || "",
+          };
+
+          setAppliedCoupon(couponInfo);
+          setCouponDiscount(discountVal);
+          setCouponError("");
+          try {
+            sessionStorage.removeItem("teffes_pending_coupon");
+          } catch {}
+          return { success: true, message: res.data.message || "Coupon applied successfully!", discount: discountVal };
+        } else {
+          const msg = res.data.message || "Failed to apply coupon.";
+          setCouponError(msg);
+          return { success: false, message: msg };
+        }
+      } catch (err: any) {
+        const msg = err.response?.data?.message || err.message || "Failed to apply coupon.";
+        setCouponError(msg);
+        return { success: false, message: msg };
+      } finally {
+        setIsApplyingCoupon(false);
+      }
+    },
+    [appliedCoupon, subtotal]
+  );
+
+  const removeCoupon = useCallback(() => {
     setAppliedCoupon(null);
     setCouponDiscount(0);
     setCouponError("");
-  };
+  }, []);
+
+  const syncCouponContext = useCallback(
+    (context: CouponDeliveryContext) => {
+      const prev = couponContextRef.current;
+      if (
+        prev.isPickup === context.isPickup &&
+        prev.deliveryFee === context.deliveryFee &&
+        prev.storeId === context.storeId
+      ) {
+        return;
+      }
+      couponContextRef.current = { ...prev, ...context };
+      if (!appliedCoupon || subtotal <= 0) return;
+
+      api
+        .post("/coupons/apply", {
+          code: appliedCoupon.code,
+          cartTotal: subtotal,
+          isPickup: context.isPickup,
+          deliveryFee: context.deliveryFee,
+          storeId: context.storeId,
+        })
+        .then((res) => {
+          if (res.data.success) {
+            setCouponDiscount(res.data.discount || 0);
+            setAppliedCoupon((p) => (p ? { ...p, discountAmount: res.data.discount || 0 } : null));
+          } else {
+            removeCoupon();
+            setCouponError(res.data.message || "Coupon is no longer valid.");
+          }
+        })
+        .catch((err) => {
+          const errorMsg = err.response?.data?.message || "Coupon is no longer valid for this cart.";
+          removeCoupon();
+          setCouponError(errorMsg);
+        });
+    },
+    [appliedCoupon, subtotal, removeCoupon]
+  );
+
+  // Auto-apply copied popup coupon as soon as cart has items
+  useEffect(() => {
+    if (!isInitialized || subtotal <= 0 || appliedCoupon) return;
+    try {
+      const pending = sessionStorage.getItem("teffes_pending_coupon");
+      if (pending && pending.trim()) {
+        applyCoupon(pending).then((r) => {
+          if (r.success) {
+            toast.success(`Coupon ${pending.trim().toUpperCase()} auto-applied!`, "Coupon Applied");
+          }
+        });
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [isInitialized, subtotal, appliedCoupon, applyCoupon]);
 
   // Revalidate coupon when subtotal changes
   useEffect(() => {
@@ -335,11 +414,18 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     }
 
     // Re-verify and recalculate authoritative discount on backend
-    api.post("/coupons/apply", { code: appliedCoupon.code, cartTotal: subtotal })
+    api
+      .post("/coupons/apply", {
+        code: appliedCoupon.code,
+        cartTotal: subtotal,
+        isPickup: couponContextRef.current.isPickup,
+        deliveryFee: couponContextRef.current.deliveryFee,
+        storeId: couponContextRef.current.storeId,
+      })
       .then((res) => {
         if (res.data.success) {
           setCouponDiscount(res.data.discount || 0);
-          setAppliedCoupon((prev) => prev ? { ...prev, discountAmount: res.data.discount || 0 } : null);
+          setAppliedCoupon((prev) => (prev ? { ...prev, discountAmount: res.data.discount || 0 } : null));
         } else {
           removeCoupon();
           setCouponError(res.data.message || "Coupon is no longer valid.");
@@ -350,7 +436,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         removeCoupon();
         setCouponError(errorMsg);
       });
-  }, [subtotal]);
+  }, [subtotal, appliedCoupon?.code, appliedCoupon?.minOrderAmount, removeCoupon]);
 
   return (
     <CartContext.Provider
@@ -376,6 +462,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         couponError,
         isApplyingCoupon,
         applyCoupon,
+        syncCouponContext,
         removeCoupon,
       }}
     >

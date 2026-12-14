@@ -49,9 +49,9 @@ class _HomeScreenState extends State<HomeScreen> {
     final locationProvider = Provider.of<LocationProvider>(context, listen: false);
     if (!locationProvider.hasSelectedAddress && !_hasPromptedLocationThisSession) {
       _hasPromptedLocationThisSession = true;
-      showInitialLocationPrompt(context, locationProvider);
+      await showInitialLocationPrompt(context, locationProvider);
     }
-    // Check and display active Super Admin promotional popup if eligible
+    // Check and display active Super Admin promotional popup after location prompt finishes
     if (mounted) {
       await PromotionalPopupDialog.checkAndShow(context);
     }

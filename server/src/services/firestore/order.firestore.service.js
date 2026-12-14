@@ -11,7 +11,7 @@ const {
 } = require('../../lib/firestore');
 const { FieldPath } = require('firebase-admin/firestore');
 const { calculateInventoryStatus, getInventoryDocId } = require('./inventory.firestore.service');
-const { calculateDiscount, isCouponExpired, isCouponFuture } = require('./coupon.firestore.service');
+const { calculateDiscount, isCouponExpired, isCouponFuture, decrementCouponUsageCount } = require('./coupon.firestore.service');
 
 const ORDERS_COLLECTION = 'orders';
 const USERS_COLLECTION = 'users';
@@ -658,6 +658,19 @@ const updateOrderStatus = async (orderId, newStatus, actor = null, note = '') =>
 
   await updateDoc(ORDERS_COLLECTION, targetDocId, updates);
   invalidateStoreOrdersCache(order.storeId);
+
+  // Release coupon usage count when transitioning into Cancelled/Rejected
+  if (
+    (newStatus === 'Cancelled' || newStatus === 'Rejected') &&
+    previousStatus !== 'Cancelled' &&
+    previousStatus !== 'Rejected'
+  ) {
+    const usedCouponCode = order.couponCode || order.coupon?.code;
+    if (usedCouponCode) {
+      await decrementCouponUsageCount(usedCouponCode);
+    }
+  }
+
   return {
     success: true,
     previousStatus,
@@ -971,6 +984,10 @@ const cancelOrderTransactional = async (orderId, reason = 'Order cancelled', act
 
   if (cancelResult && cancelResult.success) {
     invalidateStoreOrdersCache(cancelResult.order?.storeId || initialSnap.data()?.storeId);
+    const cancelledCouponCode = cancelResult.order?.couponCode || cancelResult.order?.coupon?.code;
+    if (cancelledCouponCode) {
+      await decrementCouponUsageCount(cancelledCouponCode);
+    }
   }
 
   return cancelResult;
@@ -1064,7 +1081,7 @@ const getPaginatedOrders = async (options = {}) => {
   const limit = Math.min(100, Math.max(1, parseInt(options.limit, 10) || 50));
   const offset = (page - 1) * limit;
   const status = options.status && options.status !== 'All' && options.status !== 'all' ? options.status.trim() : null;
-  const storeId = options.storeId && options.storeId !== 'all' ? options.storeId.trim() : null;
+  const rawStoreId = options.storeId && options.storeId !== 'all' && options.storeId !== 'All' ? String(options.storeId).trim() : null;
   const area = options.area && options.area !== 'All' ? options.area.trim().toLowerCase() : null;
   const date = options.date ? options.date.trim() : null;
   const includeTest = Boolean(options.includeTest);
@@ -1075,8 +1092,12 @@ const getPaginatedOrders = async (options = {}) => {
   if (status) {
     baseQuery = baseQuery.where('status', '==', status);
   }
-  if (storeId) {
-    baseQuery = baseQuery.where('storeId', '==', storeId);
+  if (rawStoreId) {
+    if (rawStoreId === 'S004' || rawStoreId === 'S002') {
+      baseQuery = baseQuery.where('storeId', 'in', ['S004', 'S002']);
+    } else {
+      baseQuery = baseQuery.where('storeId', '==', rawStoreId);
+    }
   }
 
   const needsInMemoryFilter = Boolean(area || date);

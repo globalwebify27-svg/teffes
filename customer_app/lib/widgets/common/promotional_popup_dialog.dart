@@ -8,10 +8,17 @@ import '../../core/constants/app_colors.dart';
 import '../../core/network/api_client.dart';
 import '../../core/utils/page_transitions.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/cart_provider.dart';
+import '../../screens/cart/cart_checkout_screen.dart';
 import '../../screens/category/category_listing_screen.dart';
 
 class PromotionalPopupDialog {
   static bool _sessionShown = false;
+
+  static String _getTodayISTDateString() {
+    final istNow = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+    return istNow.toIso8601String().split('T').first;
+  }
 
   /// Checks server for active promotional popup and presents if eligible
   static Future<void> checkAndShow(BuildContext context) async {
@@ -33,7 +40,7 @@ class PromotionalPopupDialog {
       if (popups.isEmpty) return;
 
       final prefs = await SharedPreferences.getInstance();
-      final todayStr = DateTime.now().toIso8601String().split('T').first;
+      final todayStr = _getTodayISTDateString();
 
       Map<String, dynamic>? eligiblePopup;
 
@@ -61,7 +68,10 @@ class PromotionalPopupDialog {
 
       if (eligiblePopup == null || !context.mounted) return;
 
-      _sessionShown = true;
+      final selectedFreq = (eligiblePopup['frequency'] ?? 'ONCE_PER_DAY').toString().toUpperCase();
+      if (selectedFreq == 'ONCE_PER_SESSION') {
+        _sessionShown = true;
+      }
       final popupId = (eligiblePopup['_id'] ?? eligiblePopup['id'])?.toString() ?? '';
 
       await showDialog(
@@ -231,9 +241,29 @@ class _PopupContentState extends State<_PopupContent> {
                                 ),
                               ),
                               InkWell(
-                                onTap: () {
-                                  Clipboard.setData(ClipboardData(text: couponCode));
+                                onTap: () async {
+                                  final cleanCode = couponCode.trim().toUpperCase();
+                                  Clipboard.setData(ClipboardData(text: cleanCode));
                                   setState(() => _copied = true);
+                                  final cart = Provider.of<CartProvider>(context, listen: false);
+                                  await cart.setPendingCouponCode(cleanCode);
+                                  bool appliedNow = false;
+                                  if (cart.subtotal > 0) {
+                                    appliedNow = await cart.applyCoupon(cleanCode);
+                                  }
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          appliedNow
+                                              ? 'Coupon $cleanCode applied to your cart!'
+                                              : 'Coupon $cleanCode copied — auto-applies when you add items!',
+                                        ),
+                                        backgroundColor: const Color(0xFF16A34A),
+                                        duration: const Duration(seconds: 2),
+                                      ),
+                                    );
+                                  }
                                   Future.delayed(const Duration(seconds: 2), () {
                                     if (mounted) setState(() => _copied = false);
                                   });
@@ -289,6 +319,10 @@ class _PopupContentState extends State<_PopupContent> {
                                 if (uri != null) {
                                   await launchUrl(uri, mode: LaunchMode.externalApplication);
                                 }
+                              } else if (ctaLink.contains('/offers') || ctaLink.contains('/cart')) {
+                                Navigator.of(context).push(
+                                  SmoothPageRoute(page: const CartCheckoutScreen()),
+                                );
                               } else {
                                 Navigator.of(context).push(
                                   SmoothPageRoute(page: const CategoryListingScreen()),

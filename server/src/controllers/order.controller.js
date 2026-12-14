@@ -11,11 +11,12 @@ const {
 } = require('../services/firestore/user.firestore.service');
 const {
   getCouponByCode,
-  calculateDiscount,
   isCouponExpired,
   isCouponFuture,
+  countActiveCouponReservations,
+  updateCouponReservationStatus,
 } = require('../services/firestore/coupon.firestore.service');
-const { validateCouponEligibility } = require('../utils/couponCalculator');
+const { validateCouponEligibility, calculateDiscount } = require('../utils/couponCalculator');
 const {
   getStoreInventory,
   calculateInventoryStatus,
@@ -399,10 +400,16 @@ const createOrder = async (req, res, next) => {
       }
     }
 
+    // Store fee configuration (needed before coupon validation for `free_delivery` coupons)
+    const freeThreshold = typeof storeDoc?.freeDeliveryThreshold === 'number' ? storeDoc.freeDeliveryThreshold : 399;
+    const storeDeliveryFee = typeof storeDoc?.standardDeliveryFee === 'number' ? storeDoc.standardDeliveryFee : 40;
+    const standardDeliveryFee = isPickup ? 0 : (itemsSubtotal >= freeThreshold ? 0 : storeDeliveryFee);
+
     // ─── Authoritative Coupon Revalidation ───
     let verifiedDiscount = 0;
     let verifiedCouponSnapshot = null;
     const incomingCouponCode = (req.body.couponCode || req.body.coupon?.code || '').trim().toUpperCase();
+    const incomingTxnid = req.body.transactionId || req.body.txnid || null;
 
     if (incomingCouponCode) {
       const couponDoc = await getCouponByCode(incomingCouponCode);
@@ -413,7 +420,16 @@ const createOrder = async (req, res, next) => {
         });
       }
 
-      const eligibility = await validateCouponEligibility(couponDoc, itemsSubtotal, user);
+      const activeReservationsCount = await countActiveCouponReservations(incomingCouponCode, incomingTxnid);
+      const couponContext = {
+        isPickup,
+        deliveryFee: standardDeliveryFee,
+        freeDeliveryThreshold: freeThreshold,
+        storeDeliveryFee,
+        activeReservationsCount,
+      };
+
+      const eligibility = await validateCouponEligibility(couponDoc, itemsSubtotal, user, couponContext);
       if (!eligibility.isValid) {
         return res.status(400).json({
           success: false,
@@ -421,7 +437,10 @@ const createOrder = async (req, res, next) => {
         });
       }
 
-      verifiedDiscount = eligibility.discount !== undefined ? eligibility.discount : calculateDiscount(couponDoc, itemsSubtotal);
+      verifiedDiscount =
+        eligibility.discount !== undefined
+          ? eligibility.discount
+          : calculateDiscount(couponDoc, itemsSubtotal, couponContext);
       verifiedCouponSnapshot = {
         code: couponDoc.code,
         discountType: couponDoc.discountType,
@@ -436,6 +455,10 @@ const createOrder = async (req, res, next) => {
         used: usage + 1,
         updatedAt: new Date().toISOString(),
       }).catch(() => {});
+
+      if (incomingTxnid) {
+        await updateCouponReservationStatus(incomingTxnid, 'CONSUMED').catch(() => {});
+      }
     }
 
     // ─── Authoritative Server-Side Scheduling Engine (Strict Server IST Time) ───
@@ -539,17 +562,11 @@ const createOrder = async (req, res, next) => {
       (resolvedDeliverySlot && resolvedDeliverySlot.toLowerCase().includes('60 min')) ||
       (resolvedDeliverySlot && resolvedDeliverySlot.toLowerCase().includes('express'))
     );
-    const freeThreshold = typeof storeDoc?.freeDeliveryThreshold === 'number' ? storeDoc.freeDeliveryThreshold : 399;
-    const storeDeliveryFee = typeof storeDoc?.standardDeliveryFee === 'number' ? storeDoc.standardDeliveryFee : 40;
-    const standardDeliveryFee = isPickup ? 0 : (itemsSubtotal >= freeThreshold ? 0 : storeDeliveryFee);
     const expressFee = isExpressSlot ? (typeof storeDoc?.expressDeliveryFee === 'number' ? storeDoc.expressDeliveryFee : 50) : 0;
     const rainSurgeFee = (!isPickup && storeDoc?.rainSurgeEnabled === true) ? (Number(storeDoc?.rainSurgeFee) || 15) : 0;
     const tipAmount = Number(req.body.tip) || 0;
     const computedFinalAmount = Math.max(0, itemsSubtotal + standardDeliveryFee + expressFee + rainSurgeFee + tipAmount - verifiedDiscount);
-    const hasDisallowedExpressFee = (Number(req.body.expressFee) || 0) > expressFee;
-    const finalAmount = hasDisallowedExpressFee
-      ? computedFinalAmount
-      : (amount !== undefined ? Number(amount) : (totalAmount !== undefined ? Number(totalAmount) : computedFinalAmount));
+    const finalAmount = computedFinalAmount;
 
     let orderAddress = isPickup
       ? (shippingAddress || req.body.address || 'Store Pickup: Store Takeaway Counter, Ranchi')

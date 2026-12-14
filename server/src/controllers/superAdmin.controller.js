@@ -29,6 +29,7 @@ const {
   getPaginatedOrders: getPaginatedOrdersFS,
   getStoreOrders,
   getOrderById,
+  matchesLiveOrderSearch,
 } = require('../services/firestore/order.firestore.service');
 
 const {
@@ -39,6 +40,8 @@ const {
   buildDashboardOrdersOverview,
   buildStoreNameMap,
   normalizeOrderStoreNames,
+  filterPlatformOrdersList,
+  generateOrdersCsv,
 } = require('../services/dashboardMetrics.service');
 
 const {
@@ -57,6 +60,16 @@ const {
   ensureStoreInventory,
   getInventoryHistory: getInventoryHistoryFS,
 } = require('../services/firestore/inventory.firestore.service');
+const {
+  getLoyaltyTierConfig,
+  sanitizeLoyaltyTiers,
+  updateSettings: updateSiteSettingsFS,
+  getPaymentSettings: getPaymentSettingsFS,
+} = require('../services/firestore/siteSettings.firestore.service');
+const {
+  getCurrentMonthStart,
+  getTierSummaryForSpend,
+} = require('../utils/tierCalculator');
 
 /**
  * GET /api/super-admin/dashboard
@@ -732,10 +745,12 @@ const getAggregatedPlatformCustomers = async () => {
     return platformCustomersCache;
   }
 
-  const [users, allOrders] = await Promise.all([
+  const [users, allOrders, tierConfig] = await Promise.all([
     queryDocs('users', (ref) => ref.where('role', '==', 'customer')),
     getAllOrdersFS({ includeTest: false, includeMigrated: true }),
+    getLoyaltyTierConfig(),
   ]);
+  const monthStart = getCurrentMonthStart();
 
   // Exclude test users from platform directory
   const activeUsers = users.filter((u) => !u.isTest && u.role === 'customer');
@@ -798,6 +813,7 @@ const getAggregatedPlatformCustomers = async () => {
         totalOrders: 0,
         orders: 0,
         totalSpent: 0,
+        monthlySpend: 0,
         _orderIds: new Set(),
       });
     }
@@ -834,6 +850,7 @@ const getAggregatedPlatformCustomers = async () => {
         totalOrders: 0,
         orders: 0,
         totalSpent: 0,
+        monthlySpend: 0,
         _orderIds: new Set(),
         createdAt: o.createdAt || new Date().toISOString(),
       };
@@ -863,6 +880,10 @@ const getAggregatedPlatformCustomers = async () => {
       entry.totalOrders = entry._orderIds.size;
       entry.orders = entry.totalOrders;
       entry.totalSpent = Math.round((entry.totalSpent + amt) * 100) / 100;
+      const oCreated = String(o.createdAt || o.created_at || o.orderDate || '');
+      if (oCreated >= monthStart) {
+        entry.monthlySpend = Math.round(((entry.monthlySpend || 0) + amt) * 100) / 100;
+      }
     }
 
     // Track latest order date across all customer orders using safe date parser
@@ -879,6 +900,10 @@ const getAggregatedPlatformCustomers = async () => {
     const lastMs = c._lastOrderDateMs || null;
     c._lastOrderDateMs = lastMs; // Retain for dynamic sorting
     c.totalSpent = Math.round((Number(c.totalSpent) || 0) * 100) / 100;
+    const tierSummary = getTierSummaryForSpend(c.monthlySpend || 0, tierConfig);
+    c.monthlySpend = tierSummary.monthlySpend;
+    c.loyaltyTier = tierSummary.tier;
+    c.tier = tierSummary.tier;
 
     const daysSince = lastMs ? getCalendarDaysSinceOrderIST(lastMs, nowMs) : null;
     c.daysSinceLastOrder = daysSince;
@@ -920,7 +945,7 @@ const getAggregatedPlatformCustomers = async () => {
     inactive: inactiveCount,
   };
 
-  const cacheEntry = { timestamp: nowMs, customers: safeCustomers, segmentCounts };
+  const cacheEntry = { timestamp: nowMs, customers: safeCustomers, segmentCounts, tierConfig };
   platformCustomersCache = cacheEntry;
   return cacheEntry;
 };
@@ -967,15 +992,21 @@ const sortPlatformCustomerRecords = (list, sortBy = 'latest') => {
  */
 const getPlatformCustomers = async (req, res, next) => {
   try {
-    const { page = 1, limit = 50, search = '', segment = 'all', sortBy = 'latest' } = req.query;
+    const { page = 1, limit = 50, search = '', segment = 'all', tier = 'all', sortBy = 'latest' } = req.query;
 
-    const { customers, segmentCounts } = await getAggregatedPlatformCustomers();
+    const { customers, segmentCounts, tierConfig } = await getAggregatedPlatformCustomers();
 
     let filtered = customers;
 
     // Segment filter
     if (segment && segment !== 'all') {
       filtered = filtered.filter((c) => c.segment === segment);
+    }
+
+    // Tier filter
+    const cleanTier = String(tier || 'all').trim().toLowerCase();
+    if (cleanTier && cleanTier !== 'all') {
+      filtered = filtered.filter((c) => String(c.loyaltyTier || c.tier || 'Bronze').toLowerCase() === cleanTier);
     }
 
     // Search filter across name, phone, address, and email
@@ -1010,6 +1041,7 @@ const getPlatformCustomers = async (req, res, next) => {
       limit: limitNum,
       totalPages,
       segmentCounts,
+      tierConfig,
       customers: paginatedCustomers,
     });
   } catch (error) {
@@ -1023,7 +1055,7 @@ const getPlatformCustomers = async (req, res, next) => {
  */
 const exportPlatformCustomers = async (req, res, next) => {
   try {
-    const { search = '', segment = 'all', sortBy = 'latest' } = req.query;
+    const { search = '', segment = 'all', tier = 'all', sortBy = 'latest' } = req.query;
 
     const { customers } = await getAggregatedPlatformCustomers();
 
@@ -1031,6 +1063,11 @@ const exportPlatformCustomers = async (req, res, next) => {
 
     if (segment && segment !== 'all') {
       filtered = filtered.filter((c) => c.segment === segment);
+    }
+
+    const cleanTier = String(tier || 'all').trim().toLowerCase();
+    if (cleanTier && cleanTier !== 'all') {
+      filtered = filtered.filter((c) => String(c.loyaltyTier || c.tier || 'Bronze').toLowerCase() === cleanTier);
     }
 
     const query = String(search || '').trim().toLowerCase();
@@ -1063,6 +1100,8 @@ const exportPlatformCustomers = async (req, res, next) => {
       'Delivery Address',
       'Wallet Balance (INR)',
       'Segment',
+      'Loyalty Tier',
+      'Current Month Spend (INR)',
       'Total Orders',
       'Total Spent (INR)',
       'Last Order Date',
@@ -1084,6 +1123,8 @@ const exportPlatformCustomers = async (req, res, next) => {
         escapeCsv(c.address || ''),
         Number(c.walletBalance || 0).toFixed(2),
         escapeCsv(segLabel),
+        escapeCsv(c.loyaltyTier || c.tier || 'Bronze'),
+        c.monthlySpend != null ? Number(c.monthlySpend).toFixed(2) : '0.00',
         c.totalOrders || c.orders || 0,
         c.totalSpent != null ? Number(c.totalSpent).toFixed(2) : '0.00',
         escapeCsv(c.lastOrder || ''),
@@ -1208,6 +1249,8 @@ const createCoupon = async (req, res, next) => {
       validTill,
       firstOrderOnly,
       usageLimit,
+      allowMultipleUsesPerUser,
+      perUserLimit,
       description,
       discount,
       isSuperOffer,
@@ -1220,8 +1263,9 @@ const createCoupon = async (req, res, next) => {
     }
 
     const cleanCode = code.trim().toUpperCase();
-    const val = Number(discountValue);
-    if (isNaN(val) || val <= 0) {
+    const rawVal = Number(discountValue);
+    const val = discountType === 'free_delivery' ? (isNaN(rawVal) || rawVal <= 0 ? 40 : rawVal) : rawVal;
+    if (discountType !== 'free_delivery' && (isNaN(val) || val <= 0)) {
       return res.status(400).json({ success: false, message: 'Discount value must be greater than 0.' });
     }
 
@@ -1229,7 +1273,7 @@ const createCoupon = async (req, res, next) => {
     const fromDate = validFrom ? new Date(validFrom).toISOString() : new Date().toISOString();
     const tillDate = validTill ? new Date(validTill).toISOString() : new Date('2026-12-31T23:59:59.999Z').toISOString();
 
-    const desc = (description || discount || `${val}% off`).trim();
+    const desc = (description || discount || (discountType === 'free_delivery' ? 'Free Express Delivery' : `${val}% off`)).trim();
 
     let sanitizedTiers = ['general'];
     if (Array.isArray(targetTiers) && targetTiers.length > 0) {
@@ -1258,6 +1302,11 @@ const createCoupon = async (req, res, next) => {
       validTill: tillDate,
       firstOrderOnly: Boolean(firstOrderOnly),
       usageLimit: usageLimit ? Number(usageLimit) : null,
+      allowMultipleUsesPerUser: Boolean(allowMultipleUsesPerUser),
+      perUserLimit:
+        perUserLimit !== undefined && perUserLimit !== null && perUserLimit !== '' && Number(perUserLimit) > 0
+          ? Number(perUserLimit)
+          : (allowMultipleUsesPerUser ? null : 1),
       description: desc,
       discount: desc,
       isSuperOffer: Boolean(isSuperOffer),
@@ -1290,6 +1339,16 @@ const updateCoupon = async (req, res, next) => {
         updates.targetTiers = [updates.targetTiers.toLowerCase().trim()];
       } else {
         updates.targetTiers = ['general'];
+      }
+    }
+
+    if (updates.allowMultipleUsesPerUser !== undefined || updates.perUserLimit !== undefined) {
+      const multi = updates.allowMultipleUsesPerUser !== undefined ? Boolean(updates.allowMultipleUsesPerUser) : undefined;
+      if (multi !== undefined) updates.allowMultipleUsesPerUser = multi;
+      if (updates.perUserLimit !== undefined && updates.perUserLimit !== null && updates.perUserLimit !== '' && Number(updates.perUserLimit) > 0) {
+        updates.perUserLimit = Number(updates.perUserLimit);
+      } else if (updates.perUserLimit === '' || updates.perUserLimit === null) {
+        updates.perUserLimit = multi ? null : 1;
       }
     }
 
@@ -1396,12 +1455,55 @@ const getAllOrders = async (req, res, next) => {
       orders,
       buildStoreNameMap(allStores)
     );
+    const filteredOrders = filterPlatformOrdersList(normalizedOrders, {
+      status,
+      storeId,
+      area,
+      date,
+      matchesSearch: matchesLiveOrderSearch,
+    });
     res.status(200).json({
       success: true,
-      count: normalizedOrders.length,
-      totalCount: normalizedOrders.length,
-      orders: normalizedOrders,
+      count: filteredOrders.length,
+      totalCount: filteredOrders.length,
+      orders: filteredOrders,
     });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * GET /api/super-admin/orders/export
+ * Downloads filtered platform orders as a CSV file
+ */
+const exportPlatformOrders = async (req, res, next) => {
+  try {
+    const { status, area, date, storeId } = req.query || {};
+    const [orders, allStores] = await Promise.all([
+      getAllOrdersFS(),
+      getAllStores(),
+    ]);
+    const normalizedOrders = normalizeOrderStoreNames(
+      orders,
+      buildStoreNameMap(allStores)
+    );
+    const filteredOrders = filterPlatformOrdersList(normalizedOrders, {
+      status,
+      storeId,
+      area,
+      date,
+      matchesSearch: matchesLiveOrderSearch,
+    });
+
+    const csvContent = generateOrdersCsv(filteredOrders);
+    const dateStr = new Date().toISOString().slice(0, 10);
+    const storeSlug = storeId && storeId !== 'all' && storeId !== 'All' ? `store_${storeId}` : 'platform';
+    const filename = `teffes_${storeSlug}_orders_${dateStr}.csv`;
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.status(200).send(csvContent);
   } catch (error) {
     next(error);
   }
@@ -1453,8 +1555,6 @@ const getInventoryHistory = async (req, res, next) => {
     next(error);
   }
 };
-
-const { getPaymentSettings: getPaymentSettingsFS, updateSettings: updateSiteSettingsFS } = require('../services/firestore/siteSettings.firestore.service');
 
 /**
  * GET /api/super-admin/payment-settings
@@ -1591,6 +1691,52 @@ const exportPlatformPayments = async (req, res, next) => {
   }
 };
 
+/**
+ * GET /api/super-admin/tier-settings
+ * Retrieve configured monthly loyalty tier thresholds
+ */
+const getTierSettings = async (req, res, next) => {
+  try {
+    const loyaltyTiers = await getLoyaltyTierConfig();
+    res.status(200).json({
+      success: true,
+      loyaltyTiers,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * PUT /api/super-admin/tier-settings
+ * Update monthly loyalty tier spend thresholds and invalidate customer cache
+ */
+const updateTierSettings = async (req, res, next) => {
+  try {
+    const raw = req.body?.loyaltyTiers || req.body || {};
+    let validated;
+    try {
+      validated = sanitizeLoyaltyTiers(raw, undefined, { strict: true });
+    } catch (valErr) {
+      return res.status(400).json({
+        success: false,
+        message: valErr.message || 'Invalid tier thresholds',
+      });
+    }
+
+    const updated = await updateSiteSettingsFS({ loyaltyTiers: validated });
+    invalidatePlatformCustomersCache();
+
+    res.status(200).json({
+      success: true,
+      message: 'Loyalty tier thresholds updated successfully',
+      loyaltyTiers: updated.loyaltyTiers || validated,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getPlatformDashboard,
   getStores,
@@ -1614,7 +1760,10 @@ module.exports = {
   deleteCoupon,
   setSuperOffer,
   getAllOrders,
+  exportPlatformOrders,
   getSettings,
+  getTierSettings,
+  updateTierSettings,
   getInventoryHistory,
   getSuperAdminPaymentSettings,
   updateSuperAdminPaymentSettings,

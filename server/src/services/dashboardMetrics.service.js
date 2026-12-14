@@ -302,6 +302,132 @@ const normalizeOrderStoreNames = (orders = [], storeNameMap = new Map()) =>
       : o;
   });
 
+/**
+ * Escapes a single CSV cell according to RFC 4180.
+ */
+const escapeCsvCell = (val) => {
+  if (val === null || val === undefined) return '';
+  const str = String(val);
+  if (str.includes(',') || str.includes('"') || str.includes('\n') || str.includes('\r')) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+};
+
+/**
+ * Filters and sorts platform orders for Super Admin listing/CSV export.
+ */
+const filterPlatformOrdersList = (orders = [], options = {}) => {
+  const { status, storeId, area, date, matchesSearch } = options;
+  const cleanStatus = status && status !== 'All' && status !== 'all' ? String(status).trim() : null;
+  const cleanStoreId = storeId && storeId !== 'all' && storeId !== 'All' ? String(storeId).trim() : null;
+  const cleanArea = area && area !== 'All' && area !== 'all' ? String(area).trim() : null;
+  const cleanDate = date ? String(date).trim() : null;
+
+  const targetStoreIds = cleanStoreId
+    ? (cleanStoreId === 'S004' || cleanStoreId === 'S002' ? ['S004', 'S002'] : [cleanStoreId])
+    : null;
+
+  return (orders || [])
+    .filter((o) => {
+      if (cleanStatus && o.status !== cleanStatus) return false;
+      if (targetStoreIds) {
+        const orderStoreId = String(o.storeId || '').trim();
+        if (!targetStoreIds.includes(orderStoreId)) return false;
+      }
+      if (cleanArea && typeof matchesSearch === 'function' && !matchesSearch(o, cleanArea)) {
+        return false;
+      }
+      if (cleanDate && String(o.createdAt || '').substring(0, 10) !== cleanDate) {
+        return false;
+      }
+      return true;
+    })
+    .slice()
+    .sort((a, b) => (parseDateToMillis(b.createdAt) || 0) - (parseDateToMillis(a.createdAt) || 0));
+};
+
+/**
+ * Generates a UTF-8 BOM CSV export string for platform orders.
+ */
+const generateOrdersCsv = (orders = []) => {
+  const headers = [
+    'Order ID',
+    'Created At (IST)',
+    'Fulfillment Type',
+    'Store ID',
+    'Store Name',
+    'Customer Name',
+    'Customer Phone',
+    'Alternate Phone',
+    'Delivery Address',
+    'Items',
+    'Subtotal (INR)',
+    'Delivery Fee (INR)',
+    'Discount (INR)',
+    'Total Amount (INR)',
+    'Delivery Slot',
+    'Payment Method',
+    'Payment Status',
+    'Order Status',
+    'Cancellation Reason',
+  ];
+
+  const formatIstTimestamp = (iso) => {
+    const ms = parseDateToMillis(iso);
+    if (!ms) return String(iso || '');
+    const istOffsetMs = 5.5 * 60 * 60 * 1000;
+    return new Date(ms + istOffsetMs).toISOString().replace('T', ' ').slice(0, 19);
+  };
+
+  const rows = (orders || []).map((o) => {
+    const isPickup =
+      o.fulfillmentType === 'pickup' ||
+      o.pickupMode === true ||
+      String(o.deliverySlot || '').toLowerCase().includes('pickup') ||
+      String(o.customer?.address || '').toLowerCase().includes('pickup');
+
+    const itemsText =
+      Array.isArray(o.items) && o.items.length > 0
+        ? o.items
+            .map((it) => `${it.name || it.itemName || 'Item'} x${it.quantity || it.qty || 1}${it.netWeight ? ` (${it.netWeight})` : ''}`)
+            .join('; ')
+        : o.itemSummary || '';
+
+    const altPhone =
+      o.receiverPhone || o.alternatePhone || o.customer?.receiverPhone || o.customer?.alternatePhone || '';
+
+    const deliveryFeeVal = isPickup ? 0 : Number(o.deliveryFee ?? o.expressFee ?? 0) || 0;
+    const discountVal = Number(o.discountAmount ?? o.discount ?? 0) || 0;
+    const totalVal = Number(o.amount ?? o.totalAmount ?? 0) || 0;
+    const subtotalVal = Number(o.itemsSubtotal ?? Math.max(0, totalVal - deliveryFeeVal + discountVal)) || 0;
+
+    return [
+      escapeCsvCell(o.orderId || o.id || ''),
+      escapeCsvCell(formatIstTimestamp(o.createdAt)),
+      escapeCsvCell(isPickup ? 'Store Pickup' : 'Home Delivery'),
+      escapeCsvCell(o.storeId || ''),
+      escapeCsvCell(o.storeName || o.storeId || ''),
+      escapeCsvCell(o.customer?.name || ''),
+      escapeCsvCell(o.customer?.phone || ''),
+      escapeCsvCell(altPhone),
+      escapeCsvCell(o.customer?.address || o.shippingAddress?.address || o.deliveryAddress || ''),
+      escapeCsvCell(itemsText),
+      subtotalVal.toFixed(2),
+      deliveryFeeVal.toFixed(2),
+      discountVal.toFixed(2),
+      totalVal.toFixed(2),
+      escapeCsvCell(o.deliverySlot || o.slot || ''),
+      escapeCsvCell(o.paymentMethod || ''),
+      escapeCsvCell(o.paymentStatus || ''),
+      escapeCsvCell(o.status || ''),
+      escapeCsvCell(o.cancellationReason || ''),
+    ].join(',');
+  });
+
+  return '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
+};
+
 module.exports = {
   parseDateToMillis,
   formatDDMMYYYY_IST,
@@ -311,4 +437,7 @@ module.exports = {
   buildDashboardOrdersOverview,
   buildStoreNameMap,
   normalizeOrderStoreNames,
+  escapeCsvCell,
+  filterPlatformOrdersList,
+  generateOrdersCsv,
 };

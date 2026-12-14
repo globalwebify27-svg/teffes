@@ -23,7 +23,10 @@ const {
   deleteCoupon,
   setSuperOffer,
   getAllOrders,
+  exportPlatformOrders,
   getSettings,
+  getTierSettings,
+  updateTierSettings,
   getInventoryHistory,
   getSuperAdminPaymentSettings,
   updateSuperAdminPaymentSettings,
@@ -87,6 +90,7 @@ router.delete('/coupons/:id', deleteCoupon);
 router.put('/coupons/:id/super-offer', setSuperOffer);
 
 // 7. Orders
+router.get('/orders/export', exportPlatformOrders);
 router.get('/orders', getAllOrders);
 
 // 7b. Inventory Logs Platform-Wide
@@ -99,6 +103,8 @@ const {
 } = require('../controllers/seo.controller');
 
 router.get('/settings', getSettings);
+router.get('/tier-settings', getTierSettings);
+router.put('/tier-settings', updateTierSettings);
 router.get('/payment-settings', getSuperAdminPaymentSettings);
 router.put('/payment-settings', updateSuperAdminPaymentSettings);
 router.get('/payments/export', exportPlatformPayments);

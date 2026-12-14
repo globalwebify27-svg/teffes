@@ -1,22 +1,27 @@
 /**
  * Customer Loyalty Tier Calculator based on Current Calendar Month Spend.
- *
- * Tier Spend Thresholds (Resets on the 1st of every calendar month):
- * - Bronze:   ₹0 - ₹800 monthly spend
- * - Silver:   ₹800 - ₹2,000 monthly spend
- * - Gold:     ₹2,000 - ₹4,000 monthly spend
- * - Platinum: Above ₹4,000 monthly spend
+ * Reads configurable tier spend thresholds dynamically from Firestore `site_settings`.
  */
 
 const { getUserOrders } = require('../services/firestore/order.firestore.service');
 const { queryDocs } = require('../lib/firestore');
+const {
+  DEFAULT_LOYALTY_TIERS,
+  sanitizeLoyaltyTiers,
+  getLoyaltyTierConfig,
+} = require('../services/firestore/siteSettings.firestore.service');
 
-const TIER_THRESHOLDS = {
-  BRONZE: { name: 'Bronze', minSpend: 0, maxSpend: 800 },
-  SILVER: { name: 'Silver', minSpend: 800, maxSpend: 2000 },
-  GOLD: { name: 'Gold', minSpend: 2000, maxSpend: 4000 },
-  PLATINUM: { name: 'Platinum', minSpend: 4000, maxSpend: Infinity },
+const buildTierThresholds = (tierConfig = DEFAULT_LOYALTY_TIERS) => {
+  const cfg = sanitizeLoyaltyTiers(tierConfig, DEFAULT_LOYALTY_TIERS);
+  return {
+    BRONZE: { name: 'Bronze', minSpend: 0, maxSpend: cfg.silverMin },
+    SILVER: { name: 'Silver', minSpend: cfg.silverMin, maxSpend: cfg.goldMin },
+    GOLD: { name: 'Gold', minSpend: cfg.goldMin, maxSpend: cfg.platinumMin },
+    PLATINUM: { name: 'Platinum', minSpend: cfg.platinumMin, maxSpend: Infinity },
+  };
 };
+
+const TIER_THRESHOLDS = buildTierThresholds(DEFAULT_LOYALTY_TIERS);
 
 /**
  * Returns the start date of the current calendar month in ISO string format (e.g. 2026-10-01T00:00:00.000Z)
@@ -27,28 +32,59 @@ const getCurrentMonthStart = (referenceDate = new Date()) => {
 };
 
 /**
- * Determines loyalty tier from monthly spend amount
+ * Determines loyalty tier from monthly spend amount and dynamic tier config.
  */
-const determineTierFromSpend = (monthlySpend = 0) => {
+const determineTierFromSpend = (monthlySpend = 0, tierConfig = DEFAULT_LOYALTY_TIERS) => {
+  const cfg = sanitizeLoyaltyTiers(tierConfig, DEFAULT_LOYALTY_TIERS);
   const amount = Number(monthlySpend) || 0;
-  if (amount >= 4000) return 'Platinum';
-  if (amount >= 2000) return 'Gold';
-  if (amount >= 800) return 'Silver';
+  if (amount >= cfg.platinumMin) return 'Platinum';
+  if (amount >= cfg.goldMin) return 'Gold';
+  if (amount >= cfg.silverMin) return 'Silver';
   return 'Bronze';
 };
 
 /**
- * Calculate customer monthly spend and tier
+ * Computes full loyalty tier summary synchronously from monthly spend + dynamic tier config.
  */
-const calculateCustomerMonthlyTier = async (user) => {
+const getTierSummaryForSpend = (monthlySpend = 0, tierConfig = DEFAULT_LOYALTY_TIERS) => {
+  const cfg = sanitizeLoyaltyTiers(tierConfig, DEFAULT_LOYALTY_TIERS);
+  const roundedMonthlySpend = Math.round((Number(monthlySpend) || 0) * 100) / 100;
+  const tier = determineTierFromSpend(roundedMonthlySpend, cfg);
+
+  let nextTier = null;
+  let spendNeededForNextTier = 0;
+
+  if (tier === 'Bronze') {
+    nextTier = 'Silver';
+    spendNeededForNextTier = Math.max(0, cfg.silverMin - roundedMonthlySpend);
+  } else if (tier === 'Silver') {
+    nextTier = 'Gold';
+    spendNeededForNextTier = Math.max(0, cfg.goldMin - roundedMonthlySpend);
+  } else if (tier === 'Gold') {
+    nextTier = 'Platinum';
+    spendNeededForNextTier = Math.max(0, cfg.platinumMin - roundedMonthlySpend);
+  }
+
+  return {
+    monthlySpend: roundedMonthlySpend,
+    tier,
+    nextTier,
+    spendNeededForNextTier: Math.round(spendNeededForNextTier * 100) / 100,
+    monthStart: getCurrentMonthStart(),
+    thresholds: cfg,
+  };
+};
+
+/**
+ * Calculate customer monthly spend and tier dynamically from Firestore settings + orders.
+ */
+const calculateCustomerMonthlyTier = async (user, overrideTierConfig = null) => {
+  const tierConfig = overrideTierConfig
+    ? sanitizeLoyaltyTiers(overrideTierConfig, DEFAULT_LOYALTY_TIERS)
+    : await getLoyaltyTierConfig();
+
   if (!user) {
-    return {
-      monthlySpend: 0,
-      tier: 'Bronze',
-      nextTier: 'Silver',
-      spendNeededForNextTier: 800,
-      monthStart: getCurrentMonthStart(),
-    };
+    return getTierSummaryForSpend(0, tierConfig);
   }
 
   const userId = String(user.id || user._id || user.firebaseUid || '').trim();
@@ -79,10 +115,10 @@ const calculateCustomerMonthlyTier = async (user) => {
 
   const monthStart = getCurrentMonthStart();
 
-  // Filter valid completed/delivered orders within current calendar month
+  // Filter valid completed/active orders within current calendar month
   const monthlyOrders = orders.filter((o) => {
     if (o.isTest) return false;
-    if (o.status === 'Cancelled' || o.paymentStatus === 'Failed') return false;
+    if (o.status === 'Cancelled' || o.status === 'Rejected' || o.paymentStatus === 'Failed') return false;
     const orderDate = o.createdAt || '';
     return orderDate >= monthStart;
   });
@@ -92,35 +128,14 @@ const calculateCustomerMonthlyTier = async (user) => {
     return sum + amt;
   }, 0);
 
-  const roundedMonthlySpend = Math.round(monthlySpend * 100) / 100;
-  const tier = determineTierFromSpend(roundedMonthlySpend);
-
-  let nextTier = null;
-  let spendNeededForNextTier = 0;
-
-  if (tier === 'Bronze') {
-    nextTier = 'Silver';
-    spendNeededForNextTier = Math.max(0, 800 - roundedMonthlySpend);
-  } else if (tier === 'Silver') {
-    nextTier = 'Gold';
-    spendNeededForNextTier = Math.max(0, 2000 - roundedMonthlySpend);
-  } else if (tier === 'Gold') {
-    nextTier = 'Platinum';
-    spendNeededForNextTier = Math.max(0, 4000 - roundedMonthlySpend);
-  }
-
-  return {
-    monthlySpend: roundedMonthlySpend,
-    tier,
-    nextTier,
-    spendNeededForNextTier: Math.round(spendNeededForNextTier * 100) / 100,
-    monthStart,
-  };
+  return getTierSummaryForSpend(monthlySpend, tierConfig);
 };
 
 module.exports = {
   TIER_THRESHOLDS,
+  buildTierThresholds,
   getCurrentMonthStart,
   determineTierFromSpend,
+  getTierSummaryForSpend,
   calculateCustomerMonthlyTier,
 };

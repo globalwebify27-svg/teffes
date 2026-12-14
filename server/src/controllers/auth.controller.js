@@ -12,6 +12,7 @@ const { signAccessToken, signRefreshToken, verifyRefreshToken } = require('../ut
 const { generateOTP, sendOTP, getOTPExpiry } = require('../utils/otp');
 const { getAuthInstance } = require('../config/firebase');
 const { sendPasswordResetEmail } = require('../services/emailService');
+const { calculateCustomerMonthlyTier } = require('../utils/tierCalculator');
 
 // ─── Cookie Options ───────────────────────────────────────────────────────────
 const REFRESH_COOKIE_OPTIONS = {
@@ -348,8 +349,21 @@ const logoutHandler = async (req, res, next) => {
 /**
  * GET /api/auth/me
  */
-const getMeHandler = (req, res) => {
-  res.status(200).json({ success: true, user: req.user });
+const getMeHandler = async (req, res) => {
+  let enrichedUser = req.user;
+  if (req.user && (!req.user.role || req.user.role === 'customer')) {
+    try {
+      const tierInfo = await calculateCustomerMonthlyTier(req.user);
+      enrichedUser = {
+        ...req.user,
+        loyaltyTier: tierInfo.tier,
+        tier: tierInfo.tier,
+        monthlySpend: tierInfo.monthlySpend,
+        tierThresholds: tierInfo.thresholds,
+      };
+    } catch (_) {}
+  }
+  res.status(200).json({ success: true, user: enrichedUser });
 };
 
 /**

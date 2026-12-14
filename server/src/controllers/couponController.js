@@ -1,12 +1,14 @@
 const {
   getActiveCoupons: getActiveCouponsFS,
   getCouponByCode,
-  calculateDiscount,
   isCouponExpired,
   isCouponFuture,
+  countActiveCouponReservations,
 } = require('../services/firestore/coupon.firestore.service');
-const { validateCouponEligibility } = require('../utils/couponCalculator');
-const { calculateCustomerMonthlyTier } = require('../utils/tierCalculator');
+const { validateCouponEligibility, calculateDiscount } = require('../utils/couponCalculator');
+const { calculateCustomerMonthlyTier, getTierSummaryForSpend } = require('../utils/tierCalculator');
+const { getLoyaltyTierConfig } = require('../services/firestore/siteSettings.firestore.service');
+const { getDoc } = require('../lib/firestore');
 
 // Helper to ensure clean, human-readable discount strings and dates
 const formatCouponData = (c) => {
@@ -50,6 +52,9 @@ const formatCouponData = (c) => {
     validTill: formattedDate,
     description: c.description || discountStr,
     isSuperOffer: c.isSuperOffer === true,
+    allowMultipleUsesPerUser: Boolean(c.allowMultipleUsesPerUser),
+    perUserLimit: c.perUserLimit !== undefined ? c.perUserLimit : (c.allowMultipleUsesPerUser ? null : 1),
+    targetTiers: Array.isArray(c.targetTiers) && c.targetTiers.length > 0 ? c.targetTiers : ['general'],
   };
 };
 
@@ -149,14 +154,10 @@ exports.getSuperOffer = async (req, res, next) => {
 exports.getMyTier = async (req, res, next) => {
   try {
     if (!req.user) {
+      const cfg = await getLoyaltyTierConfig();
       return res.status(200).json({
         success: true,
-        tierInfo: {
-          monthlySpend: 0,
-          tier: 'Bronze',
-          nextTier: 'Silver',
-          spendNeededForNextTier: 800,
-        },
+        tierInfo: getTierSummaryForSpend(0, cfg),
       });
     }
 
@@ -164,6 +165,22 @@ exports.getMyTier = async (req, res, next) => {
     res.status(200).json({
       success: true,
       tierInfo,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * GET /api/coupons/tier-settings
+ * Retrieve current configured loyalty tier spend thresholds
+ */
+exports.getTierSettings = async (req, res, next) => {
+  try {
+    const loyaltyTiers = await getLoyaltyTierConfig();
+    res.status(200).json({
+      success: true,
+      loyaltyTiers,
     });
   } catch (error) {
     next(error);
@@ -213,8 +230,22 @@ exports.applyCoupon = async (req, res, next) => {
       });
     }
 
-    // Comprehensive eligibility check (dates, status, min order, usage limits, first order, loyalty tier)
-    const eligibility = await validateCouponEligibility(coupon, amount, req.user);
+    const activeReservationsCount = await countActiveCouponReservations(cleanCode);
+    let storeDoc = null;
+    if (req.body.storeId) {
+      storeDoc = await getDoc('stores', String(req.body.storeId).trim()).catch(() => null);
+    }
+
+    const couponContext = {
+      isPickup: Boolean(req.body.isPickup || req.body.pickupMode),
+      deliveryFee: req.body.deliveryFee,
+      freeDeliveryThreshold: typeof storeDoc?.freeDeliveryThreshold === 'number' ? storeDoc.freeDeliveryThreshold : 399,
+      storeDeliveryFee: typeof storeDoc?.standardDeliveryFee === 'number' ? storeDoc.standardDeliveryFee : 40,
+      activeReservationsCount,
+    };
+
+    // Comprehensive eligibility check (dates, status, min order, usage limits, free delivery, per-user limit, loyalty tier)
+    const eligibility = await validateCouponEligibility(coupon, amount, req.user, couponContext);
     if (!eligibility.isValid) {
       return res.status(400).json({
         success: false,
@@ -225,7 +256,7 @@ exports.applyCoupon = async (req, res, next) => {
       });
     }
 
-    const discount = eligibility.discount !== undefined ? eligibility.discount : calculateDiscount(coupon, amount);
+    const discount = eligibility.discount !== undefined ? eligibility.discount : calculateDiscount(coupon, amount, couponContext);
     const payableAmount = Math.max(0, amount - discount);
     const formatted = formatCouponData(coupon);
 

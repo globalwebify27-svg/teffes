@@ -4,6 +4,12 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import api from "@/lib/api";
 import axios from "axios";
 import { toast } from "@/lib/toast";
+import {
+  DEFAULT_LOYALTY_TIERS,
+  formatTierSpendRangeLabel,
+  LoyaltyTierConfig,
+} from "@/lib/loyaltyTiers";
+import TierConfigModal from "./TierConfigModal";
 
 export interface PopupItem {
   id?: string;
@@ -15,7 +21,8 @@ export interface PopupItem {
   ctaText?: string;
   ctaLink?: string;
   couponCode?: string;
-  targetAudience?: "ALL" | "GUEST" | "LOGGED_IN" | "BRONZE" | "SILVER" | "GOLD" | "PLATINUM";
+  targetAudience?: string;
+  targetAudiences?: string[];
   startDate?: string | null;
   endDate?: string | null;
   frequency?: "ONCE_PER_DAY" | "ONCE_PER_SESSION" | "ALWAYS";
@@ -24,6 +31,50 @@ export interface PopupItem {
   createdAt?: string;
   updatedAt?: string;
 }
+
+const getAudienceOptions = (tierConfig: LoyaltyTierConfig) => [
+  { key: "ALL", label: "All Customers & Visitors" },
+  { key: "GUEST", label: "Guests Only (Not Logged In)" },
+  { key: "LOGGED_IN", label: "Logged-In Customers Only" },
+  { key: "BRONZE", label: formatTierSpendRangeLabel("bronze", tierConfig) },
+  { key: "SILVER", label: formatTierSpendRangeLabel("silver", tierConfig) },
+  { key: "GOLD", label: formatTierSpendRangeLabel("gold", tierConfig) },
+  { key: "PLATINUM", label: formatTierSpendRangeLabel("platinum", tierConfig) },
+];
+
+const TIER_KEYS = new Set(["BRONZE", "SILVER", "GOLD", "PLATINUM"]);
+
+const getPopupAudiences = (p?: Partial<PopupItem> | null): string[] => {
+  if (Array.isArray(p?.targetAudiences) && p.targetAudiences.length > 0) {
+    return p.targetAudiences.map((a) => String(a).trim().toUpperCase()).filter(Boolean);
+  }
+  if (typeof p?.targetAudience === "string" && p.targetAudience.trim()) {
+    const split = p.targetAudience
+      .split(",")
+      .map((a) => a.trim().toUpperCase())
+      .filter(Boolean);
+    if (split.length > 0) return split;
+  }
+  return ["ALL"];
+};
+
+const formatPopupAudienceLabel = (audiences: string[]): string => {
+  if (!audiences || audiences.length === 0 || audiences.includes("ALL")) return "All Visitors";
+  const labelMap: Record<string, string> = {
+    GUEST: "Guests",
+    LOGGED_IN: "Logged-in Users",
+    BRONZE: "Bronze",
+    SILVER: "Silver",
+    GOLD: "Gold",
+    PLATINUM: "Platinum",
+  };
+  const allTiers = audiences.every((a) => TIER_KEYS.has(a));
+  const names = audiences.map((a) => labelMap[a] || a);
+  if (allTiers) {
+    return `${names.join(" + ")} ${names.length === 1 ? "Tier" : "Tiers"}`;
+  }
+  return names.join(" + ");
+};
 
 const INITIAL_POPUP: PopupItem = {
   title: "",
@@ -34,6 +85,7 @@ const INITIAL_POPUP: PopupItem = {
   ctaLink: "/category",
   couponCode: "",
   targetAudience: "ALL",
+  targetAudiences: ["ALL"],
   startDate: "",
   endDate: "",
   frequency: "ONCE_PER_DAY",
@@ -43,6 +95,7 @@ const INITIAL_POPUP: PopupItem = {
 
 export default function PromotionalPopupsTab() {
   const [popups, setPopups] = useState<PopupItem[]>([]);
+  const [availableCoupons, setAvailableCoupons] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<"ALL" | "ACTIVE" | "INACTIVE">("ALL");
 
@@ -59,6 +112,12 @@ export default function PromotionalPopupsTab() {
 
   // Live customer preview modal state
   const [previewingPopup, setPreviewingPopup] = useState<PopupItem | null>(null);
+
+  // Dynamic loyalty tier ranges
+  const [tierConfig, setTierConfig] = useState<LoyaltyTierConfig>(DEFAULT_LOYALTY_TIERS);
+  const [showTierConfigModal, setShowTierConfigModal] = useState(false);
+
+  const audienceOptions = useMemo(() => getAudienceOptions(tierConfig), [tierConfig]);
 
   const fetchPopups = async () => {
     setLoading(true);
@@ -77,6 +136,20 @@ export default function PromotionalPopupsTab() {
 
   useEffect(() => {
     fetchPopups();
+    api.get<{ success: boolean; coupons: any[] }>("/super-admin/coupons")
+      .then((res) => {
+        if (res.data?.success && Array.isArray(res.data.coupons)) {
+          setAvailableCoupons(res.data.coupons);
+        }
+      })
+      .catch(() => {});
+    api.get<{ success: boolean; loyaltyTiers: LoyaltyTierConfig }>("/super-admin/tier-settings")
+      .then((res) => {
+        if (res.data?.success && res.data.loyaltyTiers) {
+          setTierConfig(res.data.loyaltyTiers);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   const openCreateModal = () => {
@@ -97,9 +170,10 @@ export default function PromotionalPopupsTab() {
       message: p.message || "",
       imageUrl: p.imageUrl || "",
       ctaText: p.ctaText || "Shop Now",
-      ctaLink: p.ctaLink || "/categories",
+      ctaLink: p.ctaLink || "/category",
       couponCode: p.couponCode || "",
-      targetAudience: p.targetAudience || "ALL",
+      targetAudience: getPopupAudiences(p).join(","),
+      targetAudiences: getPopupAudiences(p),
       startDate: p.startDate ? p.startDate.substring(0, 16) : "",
       endDate: p.endDate ? p.endDate.substring(0, 16) : "",
       frequency: p.frequency || "ONCE_PER_DAY",
@@ -415,7 +489,9 @@ export default function PromotionalPopupsTab() {
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(360px, 1fr))", gap: "20px" }}>
           {filteredPopups.map((p) => {
             const id = p._id || p.id;
-            const isAudienceTier = ["BRONZE", "SILVER", "GOLD", "PLATINUM"].includes(p.targetAudience || "");
+            const audiences = getPopupAudiences(p);
+            const isAudienceTier = audiences.some((a) => TIER_KEYS.has(a));
+            const audienceLabel = formatPopupAudienceLabel(audiences);
 
             return (
               <div
@@ -423,22 +499,21 @@ export default function PromotionalPopupsTab() {
                 style={{
                   background: "#fff",
                   borderRadius: "14px",
-                  border: `1px solid ${p.isActive ? "#ede8e0" : "#f1f1f1"}`,
+                  border: `1px solid ${p.isActive ? "#ede8e0" : "#e2e8f0"}`,
                   overflow: "hidden",
                   boxShadow: "0 2px 8px rgba(0,0,0,0.03)",
                   display: "flex",
                   flexDirection: "column",
-                  opacity: p.isActive ? 1 : 0.75,
                   transition: "all 150ms ease",
                 }}
               >
-                {/* Visual Header / Banner Preview */}
+                {/* Visual Header / Banner Preview (greyed only when inactive) */}
                 <div
                   style={{
                     position: "relative",
                     width: "100%",
                     height: "160px",
-                    background: "#fbf9f6",
+                    background: p.isActive ? "#fbf9f6" : "#f1f5f9",
                     borderBottom: "1px solid #ede8e0",
                     display: "flex",
                     alignItems: "center",
@@ -451,14 +526,32 @@ export default function PromotionalPopupsTab() {
                     <img
                       src={p.imageUrl}
                       alt={p.title}
-                      style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
+                      style={{
+                        width: "100%",
+                        height: "100%",
+                        objectFit: "contain",
+                        display: "block",
+                        opacity: p.isActive ? 1 : 0.5,
+                        filter: p.isActive ? "none" : "grayscale(80%)",
+                        transition: "all 150ms ease",
+                      }}
                       onError={(e) => {
                         (e.target as HTMLElement).style.display = "none";
                       }}
                     />
                   ) : (
-                    <div style={{ textAlign: "center", padding: "16px", color: "rgba(255,255,255,0.7)" }}>
-                      <span className="material-symbols-outlined text-[36px]" style={{ color: "#ea580c" }}>
+                    <div
+                      style={{
+                        textAlign: "center",
+                        padding: "16px",
+                        color: p.isActive ? "#73695b" : "#94a3b8",
+                        opacity: p.isActive ? 1 : 0.65,
+                      }}
+                    >
+                      <span
+                        className="material-symbols-outlined text-[36px]"
+                        style={{ color: p.isActive ? "#ea580c" : "#94a3b8" }}
+                      >
                         announcement
                       </span>
                       <div style={{ fontSize: "0.8rem", fontWeight: 600, marginTop: "4px" }}>
@@ -473,7 +566,7 @@ export default function PromotionalPopupsTab() {
                       position: "absolute",
                       top: "10px",
                       right: "10px",
-                      background: p.isActive ? "rgba(22, 101, 52, 0.9)" : "rgba(100, 116, 139, 0.9)",
+                      background: p.isActive ? "rgba(22, 101, 52, 0.92)" : "rgba(71, 85, 105, 0.92)",
                       backdropFilter: "blur(4px)",
                       color: "#fff",
                       padding: "3px 10px",
@@ -503,24 +596,22 @@ export default function PromotionalPopupsTab() {
                       display: "flex",
                       alignItems: "center",
                       gap: "4px",
+                      maxWidth: "calc(100% - 20px)",
                     }}
                   >
-                    <span className="material-symbols-outlined text-[13px]">
+                    <span className="material-symbols-outlined text-[13px] shrink-0">
                       {isAudienceTier ? "workspace_premium" : "groups"}
                     </span>
-                    {p.targetAudience === "ALL"
-                      ? "All Visitors"
-                      : p.targetAudience === "GUEST"
-                        ? "Guests Only"
-                        : p.targetAudience === "LOGGED_IN"
-                          ? "Logged-in Users"
-                          : `${p.targetAudience} Tier Only`}
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {audienceLabel}
+                    </span>
                   </div>
                 </div>
 
-                {/* Body Details */}
+                {/* Body Details Container (split so Actions Footer below is NEVER greyed out) */}
                 <div style={{ padding: "16px 18px", flex: 1, display: "flex", flexDirection: "column" }}>
-                  <h4 style={{ margin: 0, fontSize: "1rem", fontWeight: 800, color: "#171410" }}>{p.title}</h4>
+                  <div style={{ opacity: p.isActive ? 1 : 0.65, transition: "opacity 150ms ease" }}>
+                    <h4 style={{ margin: 0, fontSize: "1rem", fontWeight: 800, color: "#171410" }}>{p.title}</h4>
                   {p.subtitle && (
                     <p style={{ margin: "4px 0 0 0", fontSize: "0.8rem", fontWeight: 600, color: "#941717" }}>
                       {p.subtitle}
@@ -617,8 +708,9 @@ export default function PromotionalPopupsTab() {
                       </span>
                     </div>
                   )}
+                  </div>
 
-                  {/* Actions Footer */}
+                  {/* Actions Footer (always full opacity and enabled appearance) */}
                   <div
                     style={{
                       marginTop: "auto",
@@ -637,12 +729,13 @@ export default function PromotionalPopupsTab() {
                       style={{
                         fontSize: "0.75rem",
                         fontWeight: 700,
-                        padding: "5px 10px",
+                        padding: "5px 12px",
                         borderRadius: "6px",
-                        border: `1px solid ${p.isActive ? "#bbf7d0" : "#cbd5e1"}`,
-                        background: p.isActive ? "#f0fdf4" : "#f8fafc",
-                        color: p.isActive ? "#166534" : "#475569",
+                        border: `1px solid ${p.isActive ? "#fecaca" : "#047857"}`,
+                        background: p.isActive ? "#fef2f2" : "#059669",
+                        color: p.isActive ? "#991b1b" : "#ffffff",
                         cursor: "pointer",
+                        boxShadow: p.isActive ? "none" : "0 1px 2px rgba(5, 150, 105, 0.25)",
                       }}
                     >
                       {p.isActive ? "Deactivate" : "Activate"}
@@ -1133,7 +1226,7 @@ export default function PromotionalPopupsTab() {
                     </label>
                     <input
                       type="text"
-                      placeholder="e.g. /categories/mutton or /offers"
+                      placeholder="e.g. /category or /offers"
                       value={formData.ctaLink}
                       onChange={(e) => setFormData({ ...formData, ctaLink: e.target.value })}
                       style={{
@@ -1154,13 +1247,11 @@ export default function PromotionalPopupsTab() {
 
                 <div>
                   <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 700, color: "#2b251e", marginBottom: "4px" }}>
-                    Highlight Coupon Code (Optional)
+                    Link Coupon from Coupons &amp; Offers (Optional)
                   </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. MUTTON20"
+                  <select
                     value={formData.couponCode || ""}
-                    onChange={(e) => setFormData({ ...formData, couponCode: e.target.value.toUpperCase() })}
+                    onChange={(e) => setFormData({ ...formData, couponCode: e.target.value })}
                     style={{
                       width: "100%",
                       padding: "9px 12px",
@@ -1168,13 +1259,26 @@ export default function PromotionalPopupsTab() {
                       border: "1px solid #cbd5e1",
                       fontSize: "0.85rem",
                       boxSizing: "border-box",
-                      fontFamily: "monospace",
                       fontWeight: 700,
                       background: "#fff",
+                      color: "#171410",
                     }}
-                  />
+                  >
+                    <option value="">None (Announcement only — no coupon code)</option>
+                    {formData.couponCode &&
+                      !availableCoupons.some((c: any) => String(c.code || "").toUpperCase() === String(formData.couponCode).toUpperCase()) && (
+                        <option value={formData.couponCode}>
+                          {formData.couponCode} (Not found in Coupons &amp; Offers — create it first)
+                        </option>
+                      )}
+                    {availableCoupons.map((c: any) => (
+                      <option key={c.code} value={c.code}>
+                        {c.code} — {c.discount || c.description || "Offer"} {c.isActive === false || c.status === "Paused" ? "(Paused)" : ""}
+                      </option>
+                    ))}
+                  </select>
                   <span style={{ fontSize: "0.72rem", color: "#73695b", marginTop: "3px", display: "block" }}>
-                    If entered, shows a coupon voucher box with a 1-tap "COPY" button for the customer.
+                    Only existing coupons from Coupons &amp; Offers can be linked so customers get the real checkout discount on 1-tap Copy &amp; Apply.
                   </span>
                 </div>
               </div>
@@ -1195,62 +1299,109 @@ export default function PromotionalPopupsTab() {
                   4. Audience Targeting & Display Timing
                 </div>
 
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "14px" }}>
-                  <div>
-                    <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 700, color: "#2b251e", marginBottom: "4px" }}>
-                      Target Audience
+                <div>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginBottom: "6px" }}>
+                    <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 700, color: "#2b251e", margin: 0 }}>
+                      Target Audience (Select One or Multiple Tiers)
                     </label>
-                    <select
-                      value={formData.targetAudience}
-                      onChange={(e: any) => setFormData({ ...formData, targetAudience: e.target.value })}
+                    <button
+                      type="button"
+                      onClick={() => setShowTierConfigModal(true)}
                       style={{
-                        width: "100%",
-                        padding: "9px 12px",
-                        borderRadius: "8px",
-                        border: "1px solid #cbd5e1",
-                        fontSize: "0.85rem",
-                        boxSizing: "border-box",
-                        background: "#fff",
+                        fontSize: "0.73rem",
+                        fontWeight: 700,
+                        color: "#941717",
+                        background: "#fff5f5",
+                        border: "1px solid #fecaca",
+                        borderRadius: "6px",
+                        padding: "3px 8px",
+                        cursor: "pointer",
                       }}
                     >
-                      <option value="ALL">All Customers & Visitors</option>
-                      <option value="GUEST">Guests Only (Not Logged In)</option>
-                      <option value="LOGGED_IN">Logged-In Customers Only</option>
-                      <option value="BRONZE">Bronze Tier Members</option>
-                      <option value="SILVER">Silver Tier Members</option>
-                      <option value="GOLD">Gold Tier Members</option>
-                      <option value="PLATINUM">Platinum Tier Members</option>
-                    </select>
-                    <span style={{ fontSize: "0.72rem", color: "#73695b", marginTop: "3px", display: "block" }}>
-                      Filter who is allowed to see this pop-up modal.
-                    </span>
+                      Configure Ranges
+                    </button>
                   </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(195px, 1fr))", gap: "8px" }}>
+                    {audienceOptions.map((opt) => {
+                      const selectedList = getPopupAudiences(formData);
+                      const isChecked = selectedList.includes(opt.key);
+                      return (
+                        <label
+                          key={opt.key}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "8px",
+                            fontSize: "0.8rem",
+                            fontWeight: isChecked ? 700 : 500,
+                            color: isChecked ? "#941717" : "#423b32",
+                            cursor: "pointer",
+                            background: isChecked ? "#fff" : "#f8fafc",
+                            padding: "8px 10px",
+                            borderRadius: "8px",
+                            border: isChecked ? "1.5px solid #941717" : "1px solid #cbd5e1",
+                            transition: "all 150ms ease",
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={(e) => {
+                              let updated = [...selectedList];
+                              if (opt.key === "ALL") {
+                                updated = e.target.checked ? ["ALL"] : [];
+                              } else {
+                                updated = updated.filter((x) => x !== "ALL");
+                                if (e.target.checked) {
+                                  updated.push(opt.key);
+                                } else {
+                                  updated = updated.filter((x) => x !== opt.key);
+                                }
+                              }
+                              if (updated.length === 0) updated = ["ALL"];
+                              const deduped = Array.from(new Set(updated));
+                              setFormData({
+                                ...formData,
+                                targetAudiences: deduped,
+                                targetAudience: deduped.join(","),
+                              });
+                            }}
+                            style={{ width: "16px", height: "16px", accentColor: "#941717", cursor: "pointer", margin: 0 }}
+                          />
+                          <span>{opt.label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <span style={{ fontSize: "0.72rem", color: "#73695b", marginTop: "5px", display: "block" }}>
+                    Select "All Customers &amp; Visitors" for everyone, or check multiple loyalty tiers (e.g. Gold + Platinum) to target high-spend shoppers with one pop-up.
+                  </span>
+                </div>
 
-                  <div>
-                    <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 700, color: "#2b251e", marginBottom: "4px" }}>
-                      Display Frequency
-                    </label>
-                    <select
-                      value={formData.frequency}
-                      onChange={(e: any) => setFormData({ ...formData, frequency: e.target.value })}
-                      style={{
-                        width: "100%",
-                        padding: "9px 12px",
-                        borderRadius: "8px",
-                        border: "1px solid #cbd5e1",
-                        fontSize: "0.85rem",
-                        boxSizing: "border-box",
-                        background: "#fff",
-                      }}
-                    >
-                      <option value="ONCE_PER_DAY">Once Per Day (shows "Don't show again today")</option>
-                      <option value="ONCE_PER_SESSION">Once Per Session</option>
-                      <option value="ALWAYS">Every Page Refresh</option>
-                    </select>
-                    <span style={{ fontSize: "0.72rem", color: "#73695b", marginTop: "3px", display: "block" }}>
-                      Controls how often a user sees it before it gets muted.
-                    </span>
-                  </div>
+                <div>
+                  <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 700, color: "#2b251e", marginBottom: "4px" }}>
+                    Display Frequency
+                  </label>
+                  <select
+                    value={formData.frequency}
+                    onChange={(e: any) => setFormData({ ...formData, frequency: e.target.value })}
+                    style={{
+                      width: "100%",
+                      padding: "9px 12px",
+                      borderRadius: "8px",
+                      border: "1px solid #cbd5e1",
+                      fontSize: "0.85rem",
+                      boxSizing: "border-box",
+                      background: "#fff",
+                    }}
+                  >
+                    <option value="ONCE_PER_DAY">Once Per Day (shows "Don't show again today")</option>
+                    <option value="ONCE_PER_SESSION">Once Per Session</option>
+                    <option value="ALWAYS">Every Page Refresh</option>
+                  </select>
+                  <span style={{ fontSize: "0.72rem", color: "#73695b", marginTop: "3px", display: "block" }}>
+                    Controls how often a user sees it before it gets muted.
+                  </span>
                 </div>
 
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "14px" }}>
@@ -1600,6 +1751,13 @@ export default function PromotionalPopupsTab() {
           </div>
         </div>
       )}
+
+      <TierConfigModal
+        isOpen={showTierConfigModal}
+        initialConfig={tierConfig}
+        onClose={() => setShowTierConfigModal(false)}
+        onSaved={(updated) => setTierConfig(updated)}
+      />
     </div>
   );
 }

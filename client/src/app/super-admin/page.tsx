@@ -36,6 +36,13 @@ import ProductFilterBar, {
   filterAdminProducts,
   StockFilterValue,
 } from "@/components/admin/ProductFilterBar";
+import TierConfigModal from "@/components/super-admin/TierConfigModal";
+import {
+  DEFAULT_LOYALTY_TIERS,
+  formatTierSpendRangeLabel,
+  getLoyaltyTierBadgeStyle,
+  LoyaltyTierConfig,
+} from "@/lib/loyaltyTiers";
 
 // ─── Icon helpers ──────────────────────────────────────────────────────────────
 const Icon = ({ emoji, size = "1.2rem" }: { emoji: string; size?: string }) => (
@@ -3642,13 +3649,26 @@ function CategoriesTab() {
 
 function OrdersTab() {
   const [orders, setOrders] = useState<any[]>([]);
+  const [stores, setStores] = useState<any[]>([]);
   const [totalCount, setTotalCount] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [isExporting, setIsExporting] = useState(false);
   const [statusFilter, setStatusFilter] = useState("All");
+  const [storeFilter, setStoreFilter] = useState("all");
   const [areaFilter, setAreaFilter] = useState("All");
   const [dateFilter, setDateFilter] = useState("");
   const [page, setPage] = useState(1);
   const pageSize = 50;
+
+  useEffect(() => {
+    api.get<{ success: boolean; stores: any[] }>("/super-admin/stores")
+      .then(res => {
+        if (res.data.success && Array.isArray(res.data.stores)) {
+          setStores(res.data.stores);
+        }
+      })
+      .catch(err => console.warn("Failed to fetch stores in OrdersTab:", err));
+  }, []);
 
   useEffect(() => {
     setLoading(true);
@@ -3656,6 +3676,7 @@ function OrdersTab() {
     params.set("page", String(page));
     params.set("limit", String(pageSize));
     if (statusFilter !== "All") params.set("status", statusFilter);
+    if (storeFilter !== "all") params.set("storeId", storeFilter);
     if (areaFilter !== "All") params.set("area", areaFilter);
     if (dateFilter) params.set("date", dateFilter);
 
@@ -3668,11 +3689,16 @@ function OrdersTab() {
       })
       .catch(err => console.warn("Failed to fetch paginated orders:", err))
       .finally(() => setLoading(false));
-  }, [page, statusFilter, areaFilter, dateFilter]);
+  }, [page, statusFilter, storeFilter, areaFilter, dateFilter]);
 
   // Reset pagination to page 1 whenever filters change
   const handleStatusFilterChange = (st: string) => {
     setStatusFilter(st);
+    setPage(1);
+  };
+
+  const handleStoreFilterChange = (stId: string) => {
+    setStoreFilter(stId);
     setPage(1);
   };
 
@@ -3684,6 +3710,38 @@ function OrdersTab() {
   const handleDateFilterChange = (dt: string) => {
     setDateFilter(dt);
     setPage(1);
+  };
+
+  const handleExportCSV = async () => {
+    try {
+      setIsExporting(true);
+      const res = await api.get("/super-admin/orders/export", {
+        params: {
+          status: statusFilter !== "All" ? statusFilter : undefined,
+          storeId: storeFilter !== "all" ? storeFilter : undefined,
+          area: areaFilter !== "All" && areaFilter.trim() ? areaFilter.trim() : undefined,
+          date: dateFilter || undefined,
+        },
+        responseType: "blob",
+      });
+
+      const blob = new Blob([res.data], { type: "text/csv;charset=utf-8;" });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      const dateStr = new Date().toISOString().split("T")[0];
+      const storeLabel = storeFilter !== "all" ? `store_${storeFilter}` : "platform";
+      link.setAttribute("download", `teffes_${storeLabel}_orders_${dateStr}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error("Failed to export platform orders CSV:", err);
+      toast.error("Failed to export orders CSV. Please try again.", "Export Error");
+    } finally {
+      setIsExporting(false);
+    }
   };
 
   const availableAreas = useMemo(() => {
@@ -3775,6 +3833,36 @@ function OrdersTab() {
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+            <span className="material-symbols-outlined text-[18px] text-gray-500">storefront</span>
+            <select
+              value={storeFilter}
+              onChange={(e) => handleStoreFilterChange(e.target.value)}
+              aria-label="Filter by store"
+              style={{
+                padding: "6px 10px",
+                borderRadius: "8px",
+                border: "1px solid #d1d5db",
+                fontSize: "0.8rem",
+                background: "#fff",
+                fontWeight: 600,
+                color: "#374151",
+                minWidth: "175px",
+                cursor: "pointer",
+              }}
+            >
+              <option value="all">All Stores</option>
+              {stores.map((s: any) => {
+                const sVal = s.storeId || s.id;
+                return (
+                  <option key={sVal} value={sVal}>
+                    {s.name || sVal}
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
             <span className="material-symbols-outlined text-[18px] text-gray-500">calendar_today</span>
             <input
               type="date"
@@ -3792,7 +3880,7 @@ function OrdersTab() {
             />
             {dateFilter && (
               <button
-                onClick={() => setDateFilter("")}
+                onClick={() => handleDateFilterChange("")}
                 title="Clear date"
                 style={{
                   background: "none",
@@ -3807,6 +3895,35 @@ function OrdersTab() {
               </button>
             )}
           </div>
+
+          <button
+            type="button"
+            onClick={handleExportCSV}
+            disabled={isExporting || totalCount === 0}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "6px",
+              padding: "7px 14px",
+              height: "34px",
+              borderRadius: "8px",
+              background: isExporting ? "#f3f4f6" : "#ffffff",
+              border: "1px solid #d1d5db",
+              color: isExporting ? "#9ca3af" : "#374151",
+              fontWeight: 700,
+              fontSize: "0.8rem",
+              cursor: isExporting || totalCount === 0 ? "not-allowed" : "pointer",
+              boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
+              transition: "all 120ms ease",
+              whiteSpace: "nowrap",
+            }}
+            title="Download filtered orders data as CSV"
+          >
+            <span className="material-symbols-outlined text-[18px]">
+              {isExporting ? "hourglass_empty" : "download"}
+            </span>
+            <span>{isExporting ? "Exporting..." : "Export CSV"}</span>
+          </button>
         </div>
       </div>
 
@@ -4542,10 +4659,13 @@ function CustomersTab() {
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [segmentFilter, setSegmentFilter] = useState<"all" | "active" | "new" | "inactive">("all");
+  const [tierFilter, setTierFilter] = useState<"all" | "bronze" | "silver" | "gold" | "platinum">("all");
   const [sortBy, setSortBy] = useState<"latest" | "orders_desc" | "spent_desc" | "oldest">("latest");
   const [page, setPage] = useState(1);
   const [totalItems, setTotalItems] = useState(0);
   const [segmentCounts, setSegmentCounts] = useState({ all: 0, active: 0, new: 0, inactive: 0 });
+  const [tierConfig, setTierConfig] = useState<LoyaltyTierConfig>(DEFAULT_LOYALTY_TIERS);
+  const [showTierConfigModal, setShowTierConfigModal] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [selectedCustomerForHistory, setSelectedCustomerForHistory] = useState<any | null>(null);
   const pageSize = 50;
@@ -4565,10 +4685,10 @@ function CustomersTab() {
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
-  // Reset page when search, segment, or sort changes
+  // Reset page when search, segment, tier, or sort changes
   useEffect(() => {
     setPage(1);
-  }, [debouncedSearch, segmentFilter, sortBy]);
+  }, [debouncedSearch, segmentFilter, tierFilter, sortBy]);
 
   // Fetch paginated customers from backend
   const fetchCustomers = useCallback(() => {
@@ -4582,6 +4702,7 @@ function CustomersTab() {
       limit: number;
       totalPages: number;
       segmentCounts: { all: number; active: number; new: number; inactive: number };
+      tierConfig?: LoyaltyTierConfig;
       customers: any[];
     }>("/super-admin/customers", {
       params: {
@@ -4589,6 +4710,7 @@ function CustomersTab() {
         limit: pageSize,
         search: debouncedSearch,
         segment: segmentFilter,
+        tier: tierFilter !== "all" ? tierFilter : undefined,
         sortBy,
       },
     })
@@ -4599,6 +4721,9 @@ function CustomersTab() {
           setTotalItems(res.data.total ?? 0);
           if (res.data.segmentCounts) {
             setSegmentCounts(res.data.segmentCounts);
+          }
+          if (res.data.tierConfig) {
+            setTierConfig(res.data.tierConfig);
           }
         }
       })
@@ -4612,7 +4737,7 @@ function CustomersTab() {
     return () => {
       isMounted = false;
     };
-  }, [page, debouncedSearch, segmentFilter, sortBy]);
+  }, [page, debouncedSearch, segmentFilter, tierFilter, sortBy]);
 
   useEffect(() => {
     const cleanup = fetchCustomers();
@@ -4627,6 +4752,7 @@ function CustomersTab() {
         params: {
           search: debouncedSearch,
           segment: segmentFilter,
+          tier: tierFilter !== "all" ? tierFilter : undefined,
           sortBy,
         },
         responseType: "blob",
@@ -4855,6 +4981,67 @@ function CustomersTab() {
             </select>
           </div>
 
+          {/* Loyalty Tier Filter Dropdown */}
+          <div style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "6px",
+            background: "#ffffff",
+            border: "1px solid #d1d5db",
+            borderRadius: "8px",
+            padding: "2px 8px",
+            height: "36px",
+          }}>
+            <span className="material-symbols-outlined text-[18px] text-amber-600">workspace_premium</span>
+            <select
+              value={tierFilter}
+              onChange={(e) => setTierFilter(e.target.value as any)}
+              aria-label="Filter by loyalty tier"
+              style={{
+                padding: "6px 2px",
+                border: "none",
+                fontSize: "0.8rem",
+                background: "transparent",
+                fontWeight: 600,
+                color: "#374151",
+                cursor: "pointer",
+                outline: "none",
+              }}
+              title="Filter customers by loyalty tier"
+            >
+              <option value="all">All Tiers</option>
+              <option value="bronze">Bronze (&lt; ₹{tierConfig.silverMin.toLocaleString("en-IN")})</option>
+              <option value="silver">Silver (₹{tierConfig.silverMin.toLocaleString("en-IN")}+)</option>
+              <option value="gold">Gold (₹{tierConfig.goldMin.toLocaleString("en-IN")}+)</option>
+              <option value="platinum">Platinum (₹{tierConfig.platinumMin.toLocaleString("en-IN")}+)</option>
+            </select>
+          </div>
+
+          {/* Configure Tier Ranges Button */}
+          <button
+            type="button"
+            onClick={() => setShowTierConfigModal(true)}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "6px",
+              padding: "7px 12px",
+              height: "36px",
+              borderRadius: "8px",
+              background: "#fffbeb",
+              border: "1px solid #fde68a",
+              color: "#92400e",
+              fontWeight: 700,
+              fontSize: "0.8rem",
+              cursor: "pointer",
+              whiteSpace: "nowrap",
+            }}
+            title="Configure monthly spend ranges for Bronze, Silver, Gold, and Platinum tiers"
+          >
+            <span className="material-symbols-outlined text-[17px]">tune</span>
+            <span>Tier Ranges</span>
+          </button>
+
           {/* Export CSV Button */}
           <button
             type="button"
@@ -4894,7 +5081,7 @@ function CustomersTab() {
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.875rem", minWidth: "850px" }}>
             <thead>
               <tr style={{ background: "#faf8f5", borderBottom: "1px solid #ede8e0" }}>
-                {["Customer", "Status / Segment", "Phone", "Total Orders", "Total Spent", "Wallet", "Last Order", "Actions"].map(h => (
+                {["Customer", "Status / Segment", "Loyalty Tier", "Phone", "Total Orders", "Total Spent", "Wallet", "Last Order", "Actions"].map(h => (
                   <th key={h} style={{ padding: "12px 16px", textAlign: "left", fontWeight: 700, color: "#423b32", fontSize: "0.8rem", whiteSpace: "nowrap" }}>{h}</th>
                 ))}
               </tr>
@@ -4902,8 +5089,8 @@ function CustomersTab() {
             <tbody>
               {customers.length === 0 ? (
                 <tr>
-                  <td colSpan={8} style={{ padding: "32px", textAlign: "center", color: "#73695b" }}>
-                    No customer accounts found matching this segment/search.
+                  <td colSpan={9} style={{ padding: "32px", textAlign: "center", color: "#73695b" }}>
+                    No customer accounts found matching this segment/tier/search.
                   </td>
                 </tr>
               ) : (
@@ -4954,6 +5141,36 @@ function CustomersTab() {
                             Inactive ({c.daysSinceLastOrder != null ? `${c.daysSinceLastOrder}d idle` : "No recent orders"})
                           </span>
                         )}
+                      </td>
+                      <td style={{ padding: "14px 16px", whiteSpace: "nowrap" }}>
+                        {(() => {
+                          const tierName = c.loyaltyTier || c.tier || "Bronze";
+                          const tStyle = getLoyaltyTierBadgeStyle(tierName);
+                          return (
+                            <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "2px" }}>
+                              <span
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: "4px",
+                                  padding: "3px 9px",
+                                  borderRadius: "99px",
+                                  background: tStyle.bg,
+                                  color: tStyle.color,
+                                  border: `1px solid ${tStyle.border}`,
+                                  fontSize: "0.74rem",
+                                  fontWeight: 800,
+                                }}
+                              >
+                                <span className="material-symbols-outlined text-[13px]">workspace_premium</span>
+                                {tierName}
+                              </span>
+                              <span style={{ fontSize: "0.7rem", color: "#73695b", fontWeight: 600 }}>
+                                ₹{Number(c.monthlySpend || 0).toLocaleString("en-IN")}/mo
+                              </span>
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td style={{ padding: "14px 16px", color: "#423b32", fontWeight: 600, fontSize: "0.82rem" }}>{c.phone}</td>
                       <td style={{ padding: "14px 16px", fontWeight: 800, color: "#941717" }}>{c.totalOrders ?? 0}</td>
@@ -5084,6 +5301,16 @@ function CustomersTab() {
         pageSize={pageSize}
         onPageChange={setPage}
         itemLabel="customers"
+      />
+
+      <TierConfigModal
+        isOpen={showTierConfigModal}
+        initialConfig={tierConfig}
+        onClose={() => setShowTierConfigModal(false)}
+        onSaved={(updated) => {
+          setTierConfig(updated);
+          fetchCustomers();
+        }}
       />
 
       {/* Super Admin Add Balance Modal */}
@@ -5392,6 +5619,8 @@ function CouponsTab() {
   const [submitting, setSubmitting] = useState(false);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string>("");
+  const [tierConfig, setTierConfig] = useState<LoyaltyTierConfig>(DEFAULT_LOYALTY_TIERS);
+  const [showTierConfigModal, setShowTierConfigModal] = useState(false);
 
   const defaultCouponForm = {
     code: "",
@@ -5403,6 +5632,8 @@ function CouponsTab() {
     validTill: "2026-12-31",
     firstOrderOnly: false,
     usageLimit: "" as number | string,
+    allowMultipleUsesPerUser: false,
+    perUserLimit: 1 as number | string,
     description: "",
     isSuperOffer: false,
     isActive: true,
@@ -5425,6 +5656,13 @@ function CouponsTab() {
 
   useEffect(() => {
     fetchCoupons();
+    api.get<{ success: boolean; loyaltyTiers: LoyaltyTierConfig }>("/super-admin/tier-settings")
+      .then((res) => {
+        if (res.data?.success && res.data.loyaltyTiers) {
+          setTierConfig(res.data.loyaltyTiers);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   const openCreateModal = () => {
@@ -5449,6 +5687,11 @@ function CouponsTab() {
       validTill: tillStr,
       firstOrderOnly: Boolean(coupon.firstOrderOnly),
       usageLimit: coupon.usageLimit !== undefined && coupon.usageLimit !== null ? coupon.usageLimit : "",
+      allowMultipleUsesPerUser: Boolean(coupon.allowMultipleUsesPerUser),
+      perUserLimit:
+        coupon.perUserLimit !== undefined && coupon.perUserLimit !== null
+          ? coupon.perUserLimit
+          : (coupon.allowMultipleUsesPerUser ? "" : 1),
       description: coupon.description || coupon.discount || "",
       isSuperOffer: Boolean(coupon.isSuperOffer),
       isActive: coupon.isActive !== false && coupon.status !== "Paused",
@@ -5464,8 +5707,8 @@ function CouponsTab() {
       setValidationError("Promo Code is required.");
       return;
     }
-    const val = Number(formData.discountValue);
-    if (isNaN(val) || val <= 0) {
+    const val = formData.discountType === "free_delivery" ? 40 : Number(formData.discountValue);
+    if (formData.discountType !== "free_delivery" && (isNaN(val) || val <= 0)) {
       setValidationError("Discount value must be greater than 0.");
       return;
     }
@@ -5514,6 +5757,11 @@ function CouponsTab() {
         validTill: formData.validTill,
         firstOrderOnly: Boolean(formData.firstOrderOnly),
         usageLimit: limit,
+        allowMultipleUsesPerUser: Boolean(formData.allowMultipleUsesPerUser),
+        perUserLimit:
+          formData.allowMultipleUsesPerUser
+            ? (formData.perUserLimit !== "" && Number(formData.perUserLimit) > 0 ? Number(formData.perUserLimit) : null)
+            : 1,
         description: formData.description.trim(),
         discount: formData.description.trim(),
         isSuperOffer: Boolean(formData.isSuperOffer),
@@ -5971,16 +6219,34 @@ function CouponsTab() {
 
               {/* Target Customer Loyalty Tier Selection */}
               <div style={{ marginTop: "6px", padding: "14px", background: "#faf8f5", borderRadius: "10px", border: "1.5px solid #ede8e0" }}>
-                <label style={{ display: "block", fontSize: "0.85rem", fontWeight: 800, color: "#171410", marginBottom: "8px" }}>
-                  Target Customer Loyalty Tier (Monthly Spend)
-                </label>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", marginBottom: "8px", flexWrap: "wrap" }}>
+                  <label style={{ fontSize: "0.85rem", fontWeight: 800, color: "#171410" }}>
+                    Target Customer Loyalty Tier (Monthly Spend)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setShowTierConfigModal(true)}
+                    style={{
+                      background: "#fffbeb",
+                      border: "1px solid #fde68a",
+                      color: "#92400e",
+                      borderRadius: "6px",
+                      padding: "3px 8px",
+                      fontSize: "0.72rem",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Configure Ranges
+                  </button>
+                </div>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "8px" }}>
                   {[
                     { key: "general", label: "General / All Customers" },
-                    { key: "bronze", label: "Bronze (₹0 - ₹800/mo)" },
-                    { key: "silver", label: "Silver (₹800 - ₹2,000/mo)" },
-                    { key: "gold", label: "Gold (₹2,000 - ₹4,000/mo)" },
-                    { key: "platinum", label: "Platinum (> ₹4,000/mo)" },
+                    { key: "bronze", label: formatTierSpendRangeLabel("bronze", tierConfig) },
+                    { key: "silver", label: formatTierSpendRangeLabel("silver", tierConfig) },
+                    { key: "gold", label: formatTierSpendRangeLabel("gold", tierConfig) },
+                    { key: "platinum", label: formatTierSpendRangeLabel("platinum", tierConfig) },
                   ].map((t) => {
                     const isChecked = formData.targetTiers?.includes(t.key);
                     return (
@@ -6045,6 +6311,44 @@ function CouponsTab() {
                   <span>Only for first order (verified against user's actual order history)</span>
                 </label>
 
+                <div style={{ display: "flex", flexDirection: "column", gap: "8px", padding: "10px 12px", background: "#faf8f5", borderRadius: "8px", border: "1px solid #e5e0d8" }}>
+                  <label style={{ display: "flex", alignItems: "center", gap: "8px", cursor: "pointer", fontSize: "0.82rem", fontWeight: 700, color: "#423b32" }}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(formData.allowMultipleUsesPerUser)}
+                      onChange={e =>
+                        setFormData({
+                          ...formData,
+                          allowMultipleUsesPerUser: e.target.checked,
+                          perUserLimit: e.target.checked ? "" : 1,
+                        })
+                      }
+                      style={{ width: "16px", height: "16px", accentColor: "#941717", cursor: "pointer", margin: 0 }}
+                    />
+                    <span>Allow same customer to use this coupon multiple times</span>
+                  </label>
+                  {formData.allowMultipleUsesPerUser && (
+                    <div style={{ display: "flex", alignItems: "center", gap: "10px", paddingLeft: "24px" }}>
+                      <label style={{ fontSize: "0.78rem", fontWeight: 600, color: "#574e43" }}>
+                        Max uses per customer (blank = unlimited up to Usage Limit):
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        placeholder="∞"
+                        value={formData.perUserLimit}
+                        onChange={e =>
+                          setFormData({
+                            ...formData,
+                            perUserLimit: e.target.value === "" ? "" : Math.max(1, Number(e.target.value)),
+                          })
+                        }
+                        style={{ padding: "5px 8px", borderRadius: "6px", border: "1px solid #d1cbbf", width: "80px", fontSize: "0.82rem", background: "#fff" }}
+                      />
+                    </div>
+                  )}
+                </div>
+
                 <label style={{ display: "flex", alignItems: "center", gap: "8px", cursor: "pointer", fontSize: "0.82rem", fontWeight: 700, color: "#92400e" }}>
                   <input
                     type="checkbox"
@@ -6079,6 +6383,13 @@ function CouponsTab() {
           </div>
         </div>
       )}
+
+      <TierConfigModal
+        isOpen={showTierConfigModal}
+        initialConfig={tierConfig}
+        onClose={() => setShowTierConfigModal(false)}
+        onSaved={(updated) => setTierConfig(updated)}
+      />
     </div>
   );
 }

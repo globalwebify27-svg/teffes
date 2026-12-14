@@ -11,14 +11,26 @@ const {
   updatePopup: updatePopupFirestore,
   deletePopup: deletePopupFirestore,
 } = require('../services/firestore/popup.firestore.service');
+const { getCouponByCode } = require('../services/firestore/coupon.firestore.service');
+const { calculateCustomerMonthlyTier } = require('../utils/tierCalculator');
 
 /**
  * Public: Get active promotional popups for visitors & customers
  */
 const getActivePopups = async (req, res, next) => {
   try {
-    const userTier = req.query.tier || (req.user ? req.user.tier : 'BRONZE');
     const isLoggedIn = Boolean(req.user || req.query.isLoggedIn === 'true');
+    let userTier = req.query.tier || 'BRONZE';
+    if (req.user) {
+      try {
+        const tierInfo = await calculateCustomerMonthlyTier(req.user);
+        if (tierInfo?.tier) {
+          userTier = tierInfo.tier;
+        }
+      } catch (_) {
+        userTier = req.user.tier || req.user.loyaltyTier || userTier;
+      }
+    }
 
     const popups = await fetchActivePopups({ userTier, isLoggedIn });
 
@@ -76,13 +88,24 @@ const getPopupById = async (req, res, next) => {
  */
 const createPopup = async (req, res, next) => {
   try {
-    const { title, subtitle, message, imageUrl, ctaText, ctaLink, couponCode, targetAudience, startDate, endDate, frequency, priority, isActive } = req.body;
+    const { title, subtitle, message, imageUrl, ctaText, ctaLink, couponCode, targetAudience, targetAudiences, startDate, endDate, frequency, priority, isActive } = req.body;
 
     if (!title || typeof title !== 'string' || title.trim().length === 0) {
       return res.status(400).json({
         success: false,
         message: 'Pop-up title is required',
       });
+    }
+
+    const cleanCouponCode = couponCode ? String(couponCode).trim().toUpperCase() : '';
+    if (cleanCouponCode) {
+      const existingCoupon = await getCouponByCode(cleanCouponCode);
+      if (!existingCoupon) {
+        return res.status(400).json({
+          success: false,
+          message: `Coupon code "${cleanCouponCode}" does not exist in Coupons & Offers. Please create the coupon first.`,
+        });
+      }
     }
 
     const popup = await createPopupFirestore({
@@ -94,6 +117,7 @@ const createPopup = async (req, res, next) => {
       ctaLink,
       couponCode,
       targetAudience,
+      targetAudiences,
       startDate,
       endDate,
       frequency,
@@ -117,6 +141,17 @@ const createPopup = async (req, res, next) => {
 const updatePopup = async (req, res, next) => {
   try {
     const { id } = req.params;
+    const rawCode = req.body?.couponCode;
+    if (rawCode !== undefined && String(rawCode).trim().length > 0 && req.body?.isActive !== false) {
+      const cleanCouponCode = String(rawCode).trim().toUpperCase();
+      const existingCoupon = await getCouponByCode(cleanCouponCode);
+      if (!existingCoupon) {
+        return res.status(400).json({
+          success: false,
+          message: `Coupon code "${cleanCouponCode}" does not exist in Coupons & Offers. Please create the coupon first.`,
+        });
+      }
+    }
     const popup = await updatePopupFirestore(id, req.body);
 
     res.status(200).json({

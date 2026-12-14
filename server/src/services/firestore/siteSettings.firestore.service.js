@@ -7,6 +7,45 @@ const {
 const COLLECTION = 'site_settings';
 const DOCUMENT_ID = 'authoritative';
 
+const DEFAULT_LOYALTY_TIERS = {
+  silverMin: 800,
+  goldMin: 2000,
+  platinumMin: 4000,
+};
+
+let loyaltyTierCache = null; // { timestamp, tiers }
+const LOYALTY_TIER_CACHE_TTL_MS = 5000;
+
+const sanitizeLoyaltyTiers = (raw, fallback = DEFAULT_LOYALTY_TIERS, { strict = false } = {}) => {
+  if (!raw || typeof raw !== 'object') {
+    return { ...fallback };
+  }
+  const silverMin = Number(raw.silverMin !== undefined ? raw.silverMin : fallback.silverMin);
+  const goldMin = Number(raw.goldMin !== undefined ? raw.goldMin : fallback.goldMin);
+  const platinumMin = Number(raw.platinumMin !== undefined ? raw.platinumMin : fallback.platinumMin);
+
+  const valid =
+    Number.isFinite(silverMin) &&
+    Number.isFinite(goldMin) &&
+    Number.isFinite(platinumMin) &&
+    silverMin > 0 &&
+    goldMin > silverMin &&
+    platinumMin > goldMin;
+
+  if (!valid) {
+    if (strict) {
+      throw new Error('Invalid tier thresholds: amounts must be positive and strictly increasing (0 < Silver < Gold < Platinum).');
+    }
+    return { ...fallback };
+  }
+
+  return {
+    silverMin: Math.round(silverMin),
+    goldMin: Math.round(goldMin),
+    platinumMin: Math.round(platinumMin),
+  };
+};
+
 const DEFAULT_SETTINGS = {
   metaTitle: 'Teffes — Fresh Meat, Chicken, Fish & Mutton in Ranchi',
   metaDescription:
@@ -49,6 +88,7 @@ const DEFAULT_SETTINGS = {
     payuMerchantKey: '',
     payuMerchantSalt: '',
   },
+  loyaltyTiers: { ...DEFAULT_LOYALTY_TIERS },
 };
 
 /**
@@ -72,6 +112,7 @@ const getAuthoritativeSettings = async () => {
       ...DEFAULT_SETTINGS.paymentSettings,
       ...(settings.paymentSettings || {}),
     },
+    loyaltyTiers: sanitizeLoyaltyTiers(settings.loyaltyTiers, DEFAULT_LOYALTY_TIERS),
   };
 };
 
@@ -119,7 +160,12 @@ const updateSettings = async (updates = {}) => {
         ? String(updates.paymentSettings.payuMerchantSalt).trim()
         : (current.paymentSettings?.payuMerchantSalt || ''),
     },
+    loyaltyTiers: updates.loyaltyTiers !== undefined
+      ? sanitizeLoyaltyTiers(updates.loyaltyTiers, current.loyaltyTiers || DEFAULT_LOYALTY_TIERS, { strict: true })
+      : (current.loyaltyTiers || { ...DEFAULT_LOYALTY_TIERS }),
   };
+
+  loyaltyTierCache = { timestamp: Date.now(), tiers: payload.loyaltyTiers };
 
   const existing = await getDoc(COLLECTION, DOCUMENT_ID);
   if (!existing) {
@@ -141,11 +187,30 @@ const getPaymentSettings = async () => {
   };
 };
 
+const invalidateLoyaltyTierCache = () => {
+  loyaltyTierCache = null;
+};
+
+const getLoyaltyTierConfig = async () => {
+  const nowMs = Date.now();
+  if (loyaltyTierCache && nowMs - loyaltyTierCache.timestamp < LOYALTY_TIER_CACHE_TTL_MS) {
+    return loyaltyTierCache.tiers;
+  }
+  const settings = await getAuthoritativeSettings();
+  const tiers = sanitizeLoyaltyTiers(settings.loyaltyTiers, DEFAULT_LOYALTY_TIERS);
+  loyaltyTierCache = { timestamp: nowMs, tiers };
+  return tiers;
+};
+
 module.exports = {
   COLLECTION,
   DOCUMENT_ID,
   DEFAULT_SETTINGS,
+  DEFAULT_LOYALTY_TIERS,
+  sanitizeLoyaltyTiers,
   getAuthoritativeSettings,
   updateSettings,
   getPaymentSettings,
+  getLoyaltyTierConfig,
+  invalidateLoyaltyTierCache,
 };

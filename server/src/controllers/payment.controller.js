@@ -16,6 +16,13 @@ const whatsappService = require('../services/whatsappService');
 const analyticsService = require('../services/analyticsService');
 const { emitOrderStatusUpdate, emitOrderCreated } = require('../socket');
 const { getPaymentSettings } = require('../services/firestore/siteSettings.firestore.service');
+const {
+  getCouponByCode,
+  countActiveCouponReservations,
+  reserveCouponForPayment,
+  updateCouponReservationStatus,
+} = require('../services/firestore/coupon.firestore.service');
+const { validateCouponEligibility } = require('../utils/couponCalculator');
 
 const PAYU_LIVE_URL = 'https://secure.payu.in';
 const PAYU_TEST_URL = 'https://test.payu.in';
@@ -119,13 +126,56 @@ const createPayUOrder = async (req, res, next) => {
       firstname = 'Customer',
       email = 'customer@teffes.com',
       phone = '9999999999',
+      couponCode,
+      itemsSubtotal,
+      subtotal,
+      isPickup,
+      pickupMode,
+      deliveryFee,
+      storeId,
     } = req.body;
 
     if (!amount || Number(amount) <= 0) {
       return res.status(400).json({ success: false, message: 'Valid amount required' });
     }
 
-    const txnid       = `TEF${Date.now()}`;
+    const txnid = `TEF${Date.now()}`;
+    const cleanCouponCode = couponCode ? String(couponCode).trim().toUpperCase() : '';
+
+    if (cleanCouponCode) {
+      const couponDoc = await getCouponByCode(cleanCouponCode);
+      if (!couponDoc) {
+        return res.status(400).json({
+          success: false,
+          message: 'Coupon not found or is no longer valid.',
+        });
+      }
+      const activeReservationsCount = await countActiveCouponReservations(cleanCouponCode);
+      const effectiveSub = Number(itemsSubtotal ?? subtotal ?? amount) || 0;
+      let storeDoc = null;
+      if (storeId) {
+        storeDoc = await getDoc('stores', String(storeId).trim()).catch(() => null);
+      }
+      const eligibility = await validateCouponEligibility(couponDoc, effectiveSub, req.user || null, {
+        isPickup: Boolean(isPickup || pickupMode),
+        deliveryFee,
+        freeDeliveryThreshold: typeof storeDoc?.freeDeliveryThreshold === 'number' ? storeDoc.freeDeliveryThreshold : 399,
+        storeDeliveryFee: typeof storeDoc?.standardDeliveryFee === 'number' ? storeDoc.standardDeliveryFee : 40,
+        activeReservationsCount,
+      });
+      if (!eligibility.isValid) {
+        return res.status(400).json({
+          success: false,
+          message: eligibility.error,
+        });
+      }
+      await reserveCouponForPayment({
+        couponCode: cleanCouponCode,
+        txnid,
+        userId: req.user?.id || req.user?._id || null,
+      });
+    }
+
     const amountStr   = Number(amount).toFixed(2);
     const productinfo = "TeFFe's Fresh Order";
     const hash        = computePayUHash({
@@ -306,6 +356,7 @@ const handlePayUWebhook = async (req, res, next) => {
       }
     } else if (status === 'failure' || status === 'failed') {
       if (txnid) {
+        await updateCouponReservationStatus(txnid, 'RELEASED').catch(() => {});
         const matchingOrders = await queryDocs('orders', (ref) =>
           ref.where('transactionId', '==', txnid).limit(1)
         );

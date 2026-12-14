@@ -142,6 +142,7 @@ export default function CartDrawer() {
     couponError,
     isApplyingCoupon,
     applyCoupon,
+    syncCouponContext,
     removeCoupon,
   } = useCart();
 
@@ -605,11 +606,31 @@ export default function CartDrawer() {
   const handleApplyCoupon = async (codeToApply?: string) => {
     const targetCode = (codeToApply || inputCouponCode).trim().toUpperCase();
     if (!targetCode) return;
-    const res = await applyCoupon(targetCode);
+    const isPickupCtx = fulfillmentType === "pickup";
+    const thresh = selectedStore?.freeDeliveryThreshold ?? freeDeliveryThreshold;
+    const stdFee = selectedStore?.standardDeliveryFee ?? 40;
+    const effFee = isPickupCtx ? 0 : (subtotal >= thresh ? 0 : stdFee);
+    const res = await applyCoupon(targetCode, {
+      isPickup: isPickupCtx,
+      deliveryFee: effFee,
+      storeId: selectedStore?.storeId,
+    });
     if (res.success) {
       setInputCouponCode("");
     }
   };
+
+  useEffect(() => {
+    const isPickupCtx = fulfillmentType === "pickup";
+    const thresh = selectedStore?.freeDeliveryThreshold ?? freeDeliveryThreshold;
+    const stdFee = selectedStore?.standardDeliveryFee ?? 40;
+    const effFee = isPickupCtx ? 0 : (subtotal >= thresh ? 0 : stdFee);
+    syncCouponContext({
+      isPickup: isPickupCtx,
+      deliveryFee: effFee,
+      storeId: selectedStore?.storeId,
+    });
+  }, [fulfillmentType, subtotal, selectedStore?.storeId, selectedStore?.freeDeliveryThreshold, selectedStore?.standardDeliveryFee, freeDeliveryThreshold, syncCouponContext]);
 
   if (!isOpen) return null;
 
@@ -1327,12 +1348,17 @@ export default function CartDrawer() {
         discountAmount: appliedCoupon?.discountValue || 0,
       };
 
-      // Create PayU order params on backend
+      // Create PayU order params on backend (also validates & reserves limited coupon slots)
       const payuRes = await api.post<{ success: boolean; payuParams: any; payuUrl: string; keyId: string }>("/payment/create-order", {
         amount: finalPayable,
         firstname: getStoredUser()?.name || 'Customer',
         email: getStoredUser()?.email || 'customer@teffes.com',
         phone: getStoredUser()?.phone?.replace(/\D/g, '').slice(-10) || '9999999999',
+        couponCode: appliedCoupon?.code,
+        itemsSubtotal: subtotal,
+        isPickup: fulfillmentType === "pickup",
+        deliveryFee: effectiveDeliveryFee,
+        storeId: selectedStore?.storeId || "S001",
       });
 
       if (!payuRes.data.success || !payuRes.data.payuParams) {

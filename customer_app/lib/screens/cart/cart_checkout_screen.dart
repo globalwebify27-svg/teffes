@@ -1671,6 +1671,7 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
       Map<String, dynamic>? payuParams;
       try {
         final api = ApiClient();
+        final cart = context.read<CartProvider>();
         final res = await api.post(ApiEndpoints.createPayUOrder, data: {
           'amount': payableAmount,
           'firstname': auth.user?.name ?? 'Customer',
@@ -1678,6 +1679,11 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
           'phone': (auth.user?.phone ?? '9999999999').replaceAll(RegExp(r'[^0-9]'), '').padLeft(10, '0').substring(
             ((auth.user?.phone ?? '9999999999').replaceAll(RegExp(r'[^0-9]'), '').length - 10).clamp(0, 100),
           ),
+          if (cart.appliedCoupon != null) 'couponCode': cart.appliedCoupon,
+          'itemsSubtotal': cart.subtotal,
+          'isPickup': isPickup,
+          'deliveryFee': effectiveDeliveryFee,
+          'storeId': storeId,
         });
 
         if (res.data != null && res.data['success'] == true && res.data['payuParams'] != null) {
@@ -1997,6 +2003,12 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                                 _selectedSlot = '90 Min Delivery';
                                 _showStorePickerInDelivery = false;
                               });
+                              final cart = context.read<CartProvider>();
+                              cart.syncCouponDeliveryContext(
+                                isPickup: false,
+                                deliveryFee: cart.deliveryFee,
+                                storeId: _selectedStoreId,
+                              );
                               _fetchStores();
                             },
                             child: Container(
@@ -2032,6 +2044,11 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                                 _selectedSlot = 'Immediate Pickup (30 Mins)';
                                 _showStorePickerInDelivery = false;
                               });
+                              context.read<CartProvider>().syncCouponDeliveryContext(
+                                isPickup: true,
+                                deliveryFee: 0.0,
+                                storeId: _selectedStoreId,
+                              );
                               _fetchStores();
                             },
                             child: Container(
@@ -4434,7 +4451,13 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                             onPressed: () async {
                               final code = _couponController.text.trim();
                               if (code.isEmpty) return;
-                              final success = await cart.applyCoupon(code);
+                              final isPickupNow = _fulfillmentType == 'pickup';
+                              final success = await cart.applyCoupon(
+                                code,
+                                isPickup: isPickupNow,
+                                deliveryFee: isPickupNow ? 0.0 : cart.deliveryFee,
+                                storeId: _selectedStoreId,
+                              );
                               if (success) {
                                 _couponController.clear();
                                 if (context.mounted) {
@@ -4603,7 +4626,13 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                                     ),
                                   ),
                                   onPressed: () async {
-                                    final success = await cart.applyCoupon(c.code);
+                                    final isPickupNow = _fulfillmentType == 'pickup';
+                                    final success = await cart.applyCoupon(
+                                      c.code,
+                                      isPickup: isPickupNow,
+                                      deliveryFee: isPickupNow ? 0.0 : cart.deliveryFee,
+                                      storeId: _selectedStoreId,
+                                    );
                                     if (success && context.mounted) {
                                       ScaffoldMessenger.of(context).showSnackBar(
                                         SnackBar(

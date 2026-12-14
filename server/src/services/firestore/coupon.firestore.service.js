@@ -7,6 +7,8 @@ const {
 } = require('../../lib/firestore');
 
 const COLLECTION = 'coupons';
+const RESERVATIONS_COLLECTION = 'coupon_reservations';
+const RESERVATION_TTL_MS = 15 * 60 * 1000; // 15-minute checkout lock for PayU payment window
 
 const normalizeCode = (code) => {
   if (!code || typeof code !== 'string') return '';
@@ -174,6 +176,15 @@ const createCoupon = async (data = {}) => {
     validTill: data.validTill || new Date('2026-12-31T23:59:59.999Z').toISOString(),
     firstOrderOnly: Boolean(data.firstOrderOnly),
     usageLimit: data.usageLimit ? Math.max(1, Number(data.usageLimit)) : null,
+    allowMultipleUsesPerUser: Boolean(data.allowMultipleUsesPerUser),
+    perUserLimit:
+      data.perUserLimit !== undefined && data.perUserLimit !== null && Number(data.perUserLimit) > 0
+        ? Math.max(1, Number(data.perUserLimit))
+        : (data.allowMultipleUsesPerUser ? null : 1),
+    targetTiers:
+      Array.isArray(data.targetTiers) && data.targetTiers.length > 0
+        ? data.targetTiers
+        : ['general'],
     usageCount: 0,
     used: 0,
     isActive: typeof data.isActive === 'boolean' ? data.isActive : true,
@@ -182,6 +193,96 @@ const createCoupon = async (data = {}) => {
   };
 
   return createDoc(COLLECTION, cleanCode, payload, { overwrite: false });
+};
+
+/**
+ * Count active, non-expired checkout reservations for a coupon (excluding an optional txnid).
+ */
+const countActiveCouponReservations = async (code, excludeTxnid = null) => {
+  const cleanCode = normalizeCode(code);
+  if (!cleanCode) return 0;
+  try {
+    const docs = await queryDocs(RESERVATIONS_COLLECTION, (ref) =>
+      ref.where('couponCode', '==', cleanCode).where('status', '==', 'RESERVED')
+    );
+    const nowMs = Date.now();
+    return (docs || []).filter((r) => {
+      if (excludeTxnid && (r.txnid === excludeTxnid || r.id === excludeTxnid)) return false;
+      return Number(r.expiresAt) > nowMs;
+    }).length;
+  } catch (err) {
+    console.warn('[CouponService] Failed to count coupon reservations:', err.message);
+    return 0;
+  }
+};
+
+/**
+ * Reserve a coupon slot briefly while user completes an online PayU payment.
+ */
+const reserveCouponForPayment = async ({ couponCode, txnid, userId = null }) => {
+  const cleanCode = normalizeCode(couponCode);
+  if (!cleanCode || !txnid) return null;
+  const now = new Date().toISOString();
+  return createDoc(
+    RESERVATIONS_COLLECTION,
+    String(txnid).trim(),
+    {
+      couponCode: cleanCode,
+      txnid: String(txnid).trim(),
+      userId: userId ? String(userId) : null,
+      status: 'RESERVED',
+      expiresAt: Date.now() + RESERVATION_TTL_MS,
+      createdAt: now,
+      updatedAt: now,
+    },
+    { overwrite: true }
+  ).catch((err) => {
+    console.warn('[CouponService] Failed to reserve coupon:', err.message);
+    return null;
+  });
+};
+
+/**
+ * Mark a PayU coupon reservation as CONSUMED or RELEASED.
+ */
+const updateCouponReservationStatus = async (txnid, status = 'CONSUMED') => {
+  if (!txnid) return false;
+  try {
+    const cleanTxnid = String(txnid).trim();
+    const existing = await getDoc(RESERVATIONS_COLLECTION, cleanTxnid);
+    if (!existing) return false;
+    await updateDoc(RESERVATIONS_COLLECTION, cleanTxnid, {
+      status,
+      updatedAt: new Date().toISOString(),
+    });
+    return true;
+  } catch (err) {
+    console.warn('[CouponService] Failed to update reservation status:', err.message);
+    return false;
+  }
+};
+
+/**
+ * Safely decrements coupon usage count (minimum 0) when an order is Cancelled or Rejected.
+ */
+const decrementCouponUsageCount = async (code) => {
+  const cleanCode = normalizeCode(code);
+  if (!cleanCode) return false;
+  try {
+    const coupon = await getCouponByCode(cleanCode);
+    if (!coupon) return false;
+    const current = Number(coupon.usageCount ?? coupon.used ?? 0);
+    const nextCount = Math.max(0, current - 1);
+    await updateDoc(COLLECTION, cleanCode, {
+      usageCount: nextCount,
+      used: nextCount,
+      updatedAt: new Date().toISOString(),
+    });
+    return true;
+  } catch (err) {
+    console.warn('[CouponService] Failed to decrement coupon usage:', err.message);
+    return false;
+  }
 };
 
 /**
@@ -254,5 +355,9 @@ module.exports = {
   createCoupon,
   updateCoupon,
   deleteCoupon,
+  countActiveCouponReservations,
+  reserveCouponForPayment,
+  updateCouponReservationStatus,
+  decrementCouponUsageCount,
 };
 

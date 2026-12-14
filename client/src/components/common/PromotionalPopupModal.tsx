@@ -4,6 +4,11 @@ import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import api from "@/lib/api";
 import { getStoredUser } from "@/lib/auth";
+import { useCart } from "@/lib/cart";
+import { toast } from "@/lib/toast";
+
+const getTodayIST = () =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
 
 interface PopupData {
   id?: string;
@@ -22,6 +27,7 @@ interface PopupData {
 
 export default function PromotionalPopupModal() {
   const router = useRouter();
+  const { subtotal, applyCoupon } = useCart();
   const [activePopup, setActivePopup] = useState<PopupData | null>(null);
   const [isOpen, setIsOpen] = useState(false);
   const [dontShowAgain, setDontShowAgain] = useState(true);
@@ -42,7 +48,7 @@ export default function PromotionalPopupModal() {
           return;
         }
 
-        const todayKey = new Date().toISOString().split("T")[0]; // YYYY-MM-DD
+        const todayKey = getTodayIST();
 
         // Find the first eligible popup that hasn't been dismissed by frequency rule
         for (const popup of res.data.popups) {
@@ -84,7 +90,7 @@ export default function PromotionalPopupModal() {
 
     if (popupId) {
       if (dontShowAgain || activePopup.frequency === "ONCE_PER_DAY") {
-        const todayKey = new Date().toISOString().split("T")[0];
+        const todayKey = getTodayIST();
         localStorage.setItem(`teffes_popup_dismissed_${popupId}`, todayKey);
       }
       sessionStorage.setItem(`teffes_popup_session_${popupId}`, "dismissed");
@@ -97,7 +103,7 @@ export default function PromotionalPopupModal() {
     if (!activePopup) return;
     handleDismiss();
 
-    const targetUrl = activePopup.ctaLink || "/categories";
+    const targetUrl = activePopup.ctaLink || "/category";
     if (targetUrl.startsWith("http")) {
       window.open(targetUrl, "_blank");
     } else {
@@ -105,14 +111,35 @@ export default function PromotionalPopupModal() {
     }
   };
 
-  const handleCopyCoupon = (e: React.MouseEvent) => {
+  const handleCopyCoupon = async (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!activePopup?.couponCode) return;
 
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(activePopup.couponCode);
-      setCopiedCode(true);
-      setTimeout(() => setCopiedCode(false), 2500);
+    const cleanCode = activePopup.couponCode.trim().toUpperCase();
+    try {
+      if (navigator.clipboard) {
+        await navigator.clipboard.writeText(cleanCode);
+      }
+      sessionStorage.setItem("teffes_pending_coupon", cleanCode);
+    } catch {
+      // ignore storage/clipboard errors
+    }
+
+    setCopiedCode(true);
+    setTimeout(() => setCopiedCode(false), 2500);
+
+    if (subtotal > 0) {
+      const result = await applyCoupon(cleanCode);
+      if (result.success) {
+        try {
+          sessionStorage.removeItem("teffes_pending_coupon");
+        } catch {}
+        toast.success(`Coupon ${cleanCode} applied to your cart!`, "Coupon Applied");
+      } else {
+        toast.info(`Code ${cleanCode} copied — will apply once cart meets requirements.`, "Code Copied");
+      }
+    } else {
+      toast.success(`Code ${cleanCode} copied — it will auto-apply once you add items to cart!`, "Coupon Ready");
     }
   };
 

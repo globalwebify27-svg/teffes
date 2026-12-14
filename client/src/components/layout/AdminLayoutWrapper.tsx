@@ -2,6 +2,7 @@
 
 import { usePathname } from "next/navigation";
 import React from "react";
+import PromotionalPopupModal from "@/components/common/PromotionalPopupModal";
 
 // Routes that must NOT show the storefront AnnouncementBar, Header, or Footer
 const NO_STOREFRONT_ROUTES = [
@@ -33,6 +34,7 @@ export default function AdminLayoutWrapper({ storefront, footer, children }: Adm
       {storefront}
       <main>{children}</main>
       {footer}
+      <PromotionalPopupModal />
     </>
   );
 }

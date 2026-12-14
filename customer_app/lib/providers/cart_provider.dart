@@ -20,6 +20,10 @@ class CartProvider with ChangeNotifier {
   bool _isLoadingCoupons = false;
   double _freeDeliveryThreshold = 399.0;
   double _standardDeliveryFee = 40.0;
+  String? _pendingCouponCode;
+  bool? _lastIsPickup;
+  double? _lastEffectiveDeliveryFee;
+  String? _lastStoreId;
 
   Map<String, CartItemModel> get items => {..._items};
   int get itemCount => _items.values.fold(0, (sum, item) => sum + item.quantity);
@@ -156,6 +160,65 @@ class CartProvider with ChangeNotifier {
     _saveCartToStorage();
     notifyListeners();
     _syncCartWithBackend();
+    _tryApplyPendingCoupon();
+  }
+
+  Future<void> setPendingCouponCode(String code) async {
+    final clean = code.trim().toUpperCase();
+    if (clean.isEmpty) return;
+    _pendingCouponCode = clean;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('teffes_pending_coupon', clean);
+    } catch (_) {}
+  }
+
+  Future<void> _tryApplyPendingCoupon() async {
+    if (_appliedCoupon != null || subtotal <= 0) return;
+    String? pending = _pendingCouponCode;
+    if (pending == null || pending.isEmpty) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        pending = prefs.getString('teffes_pending_coupon');
+      } catch (_) {}
+    }
+    if (pending != null && pending.trim().isNotEmpty) {
+      final ok = await applyCoupon(
+        pending,
+        isPickup: _lastIsPickup,
+        deliveryFee: _lastEffectiveDeliveryFee,
+        storeId: _lastStoreId,
+      );
+      if (ok) {
+        _pendingCouponCode = null;
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.remove('teffes_pending_coupon');
+        } catch (_) {}
+      }
+    }
+  }
+
+  Future<void> syncCouponDeliveryContext({
+    required bool isPickup,
+    required double deliveryFee,
+    String? storeId,
+  }) async {
+    final changed =
+        _lastIsPickup != isPickup ||
+        _lastEffectiveDeliveryFee != deliveryFee ||
+        _lastStoreId != storeId;
+    _lastIsPickup = isPickup;
+    _lastEffectiveDeliveryFee = deliveryFee;
+    _lastStoreId = storeId;
+    if (!changed || _appliedCoupon == null || subtotal <= 0) return;
+
+    await applyCoupon(
+      _appliedCoupon!,
+      isPickup: isPickup,
+      deliveryFee: deliveryFee,
+      storeId: storeId,
+    );
   }
 
   void updateQuantity(String productId, int quantity) {
@@ -172,6 +235,7 @@ class CartProvider with ChangeNotifier {
     _saveCartToStorage();
     notifyListeners();
     _syncCartWithBackend();
+    _tryApplyPendingCoupon();
   }
 
   void increment(String productId) {
@@ -182,6 +246,7 @@ class CartProvider with ChangeNotifier {
       _saveCartToStorage();
       notifyListeners();
       _syncCartWithBackend();
+      _tryApplyPendingCoupon();
     }
   }
 
@@ -236,7 +301,22 @@ class CartProvider with ChangeNotifier {
       _couponError = 'Coupon "$code" removed: Minimum order of ₹${minRequired.toInt()} not met.';
       return;
     }
-    if (_appliedCouponModel != null && _appliedCouponModel!.discountType == 'percentage') {
+    if (_appliedCouponModel != null && _appliedCouponModel!.discountType == 'free_delivery') {
+      final effectiveFee = (_lastIsPickup == true)
+          ? 0.0
+          : (_lastEffectiveDeliveryFee ?? deliveryFee);
+      if (_lastIsPickup == true || effectiveFee <= 0) {
+        final code = _appliedCoupon;
+        _appliedCoupon = null;
+        _appliedCouponModel = null;
+        _couponDiscount = 0.0;
+        _couponError = _lastIsPickup == true
+            ? 'Free delivery coupon "$code" is not applicable for Store Pickup orders.'
+            : 'Coupon "$code" removed: Your cart already qualifies for Free Delivery!';
+        return;
+      }
+      _couponDiscount = effectiveFee;
+    } else if (_appliedCouponModel != null && _appliedCouponModel!.discountType == 'percentage') {
       double calculated = (subtotal * _appliedCouponModel!.discountValue) / 100.0;
       if (_appliedCouponModel!.maxDiscountAmount != null && _appliedCouponModel!.maxDiscountAmount! > 0) {
         calculated = calculated.clamp(0.0, _appliedCouponModel!.maxDiscountAmount!);
@@ -245,7 +325,16 @@ class CartProvider with ChangeNotifier {
     }
   }
 
-  Future<bool> applyCoupon(String code) async {
+  Future<bool> applyCoupon(
+    String code, {
+    bool? isPickup,
+    double? deliveryFee,
+    String? storeId,
+  }) async {
+    if (isPickup != null) _lastIsPickup = isPickup;
+    if (deliveryFee != null) _lastEffectiveDeliveryFee = deliveryFee;
+    if (storeId != null) _lastStoreId = storeId;
+
     final cleanCode = code.trim().toUpperCase();
     if (cleanCode.isEmpty) {
       _couponError = 'Please enter a coupon code';
@@ -270,12 +359,20 @@ class CartProvider with ChangeNotifier {
       final res = await _api.post(ApiEndpoints.validateCoupon, data: {
         'code': cleanCode,
         'cartTotal': subtotal,
+        if (_lastIsPickup != null) 'isPickup': _lastIsPickup,
+        if (_lastEffectiveDeliveryFee != null) 'deliveryFee': _lastEffectiveDeliveryFee,
+        if (_lastStoreId != null) 'storeId': _lastStoreId,
       });
 
       if (res.data != null && res.data['success'] == true) {
         _appliedCoupon = cleanCode;
         _couponDiscount = (res.data['discount'] as num?)?.toDouble() ?? 0.0;
         _couponError = null;
+        _pendingCouponCode = null;
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.remove('teffes_pending_coupon');
+        } catch (_) {}
 
         if (res.data['coupon'] != null) {
           _appliedCouponModel = CouponModel.fromJson(Map<String, dynamic>.from(res.data['coupon'] as Map));
@@ -297,6 +394,11 @@ class CartProvider with ChangeNotifier {
         notifyListeners();
         return true;
       } else {
+        if (_appliedCoupon == cleanCode) {
+          _appliedCoupon = null;
+          _appliedCouponModel = null;
+          _couponDiscount = 0.0;
+        }
         _couponError = (res.data != null && res.data['message'] != null)
             ? res.data['message'].toString()
             : 'Invalid coupon code';
@@ -310,6 +412,11 @@ class CartProvider with ChangeNotifier {
           msg = (e as dynamic).response.data['message'].toString();
         }
       } catch (_) {}
+      if (_appliedCoupon == cleanCode) {
+        _appliedCoupon = null;
+        _appliedCouponModel = null;
+        _couponDiscount = 0.0;
+      }
       _couponError = msg;
       notifyListeners();
       return false;
