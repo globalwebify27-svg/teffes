@@ -30,7 +30,12 @@ import Pagination from "@/components/common/Pagination";
 import PaymentsLedgerTab from "@/components/admin/PaymentsLedgerTab";
 import CustomerOrderHistoryModal from "@/components/admin/CustomerOrderHistoryModal";
 import RiderApkCard from "@/components/admin/RiderApkCard";
-import { OrderPriceBreakdownPills } from "@/app/store-admin/page";
+import { OrderPriceBreakdownPills } from "@/components/admin/OrderCardHelpers";
+import DashboardOrdersOverview from "@/components/admin/DashboardOrdersOverview";
+import ProductFilterBar, {
+  filterAdminProducts,
+  StockFilterValue,
+} from "@/components/admin/ProductFilterBar";
 
 // ─── Icon helpers ──────────────────────────────────────────────────────────────
 const Icon = ({ emoji, size = "1.2rem" }: { emoji: string; size?: string }) => (
@@ -471,126 +476,36 @@ const FileUploadButton = ({
 
 // ─── Tab Panels ───────────────────────────────────────────────────────────────
 
-let cachedSuperDashboardData: { kpis: any[]; recentActivity: any[] } | null = null;
-
 function DashboardTab({ setActiveTab }: { setActiveTab: (t: string) => void }) {
-  const [kpis, setKpis] = useState<any[]>(cachedSuperDashboardData?.kpis || []);
-  const [recentActivity, setRecentActivity] = useState<any[]>(cachedSuperDashboardData?.recentActivity || []);
-  const [loading, setLoading] = useState(!cachedSuperDashboardData);
-
-  useEffect(() => {
-    if (!cachedSuperDashboardData) {
-      setLoading(true);
-    }
-    api.get<{ success: boolean; kpis: any[]; recentActivity: any[] }>("/super-admin/dashboard")
-      .then(res => {
-        if (res.data.success) {
-          const freshKpis = res.data.kpis || [];
-          const freshAct = res.data.recentActivity || [];
-          cachedSuperDashboardData = { kpis: freshKpis, recentActivity: freshAct };
-          setKpis(freshKpis);
-          setRecentActivity(freshAct);
-        }
-      })
-      .catch(err => console.warn("Failed to load platform dashboard:", err))
-      .finally(() => setLoading(false));
-  }, []);
-
   const placeholderKpis = [
-    { icon: "inventory_2", label: "Total Orders Today", value: "—", sub: "Platform orders", color: "#941717", tab: "orders" },
-    { icon: "payments", label: "Revenue Today", value: "—", sub: "Across all active stores", color: "#c28114", tab: "orders" },
-    { icon: "storefront", label: "Active Stores", value: "—", sub: "Operational fulfillment hubs", color: "#059669", tab: "stores" },
-    { icon: "two_wheeler", label: "Active Riders", value: "—", sub: "On delivery & available", color: "#7c3aed", tab: "riders" },
-    { icon: "group", label: "Total Customers", value: "—", sub: "Registered customer accounts", color: "#0284c7", tab: "customers" },
-    { icon: "restaurant", label: "Total Products", value: "—", sub: "Master meat & seafood catalog", color: "#d97706", tab: "products" },
+    { icon: "receipt_long", label: "Total orders", value: "—", sub: "All placed orders", color: "#1e3a8a", tab: "orders", hasInfo: true, infoText: "Total orders scheduled for delivery in selected date range" },
+    { icon: "payments", label: "Total revenue", value: "—", sub: "Excluding cancellations", color: "#047857", tab: "orders", hasInfo: true, infoText: "Gross revenue of valid orders in selected date range" },
+    { icon: "pending_actions", label: "Total pending orders", value: "—", sub: "Pending, Cutting & Transit", color: "#b45309", tab: "orders", hasInfo: true, infoText: "Orders currently awaiting fulfillment or in transit" },
+    { icon: "check_circle", label: "Total completed orders", value: "—", sub: "Successfully delivered", color: "#059669", tab: "orders", hasInfo: true, infoText: "Orders successfully delivered in selected date range" },
+    { icon: "two_wheeler", label: "Total riders", value: "—", sub: "Delivery fleet partners", color: "#0284c7", tab: "riders", hasInfo: true, infoText: "Total registered delivery partners" },
+    { icon: "storefront", label: "Active stores", value: "—", sub: "Operational fulfillment hubs", color: "#059669", tab: "stores", hasInfo: true, infoText: "Total active fulfillment stores across the platform" },
   ];
 
-  const rawKpis = kpis.length > 0 ? kpis : placeholderKpis;
-  // Explicitly remove "Avg Rating" if still returned from any remote backend cache
-  const displayKpis = rawKpis
-    .filter(k => k.label !== "Avg Rating" && k.icon !== "star")
-    .map(k => {
-      if (k.label === "Total Products" || k.tab === "products") {
-        return {
-          ...k,
-          icon: "restaurant",
-          label: "Total Products",
-          tab: "products",
-          color: "#d97706",
-          value: k.value && k.value !== "undefined" ? k.value : "49",
-          sub: k.sub || "Master meat & seafood catalog",
-        };
-      }
-      return k;
-    });
-
-  // Ensure Total Products card is always present if removed
-  if (!displayKpis.some(k => k.label === "Total Products" || k.tab === "products")) {
-    displayKpis.push({
-      icon: "restaurant",
-      label: "Total Products",
-      value: "49",
-      sub: "Master meat & seafood catalog",
-      color: "#d97706",
-      tab: "products",
-    });
-  }
-
-  // Fallback map if backend sends cards without explicit tab key
   const labelToTab: Record<string, string> = {
-    "Total Orders Today": "orders",
-    "Revenue Today": "orders",
-    "Active Stores": "stores",
-    "Active Riders": "riders",
-    "Total Customers": "customers",
-    "Total Products": "products",
+    "Total orders": "orders",
+    "Total revenue": "orders",
+    "Total pending orders": "orders",
+    "Total completed orders": "orders",
+    "Total riders": "riders",
+    "Active stores": "stores",
   };
 
   return (
-    <div>
-      {/* Responsive Grid: 6 cards in 1 row on wide screens, 3-3 on laptops, 2-2-2 on tablets */}
-      <div
-        className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6"
-        style={{
-          gap: "14px",
-          marginBottom: "32px",
-        }}
-      >
-        {displayKpis.map(k => {
-          const targetTab = k.tab || labelToTab[k.label];
-          return (
-            <KPICard
-              key={k.label}
-              {...k}
-              onClick={targetTab ? () => setActiveTab(targetTab) : undefined}
-            />
-          );
-        })}
-      </div>
-
-      {/* Recent activity */}
-      <SectionTitle title="Recent Platform Activity" sub="Live event stream from Cloud Firestore" />
-      <div style={{ background: "#ffffff", border: "1px solid #ede8e0", borderRadius: "14px", overflow: "hidden" }}>
-        {loading ? (
-          <div style={{ padding: "30px", textAlign: "center", color: "#73695b" }}>Loading platform activity…</div>
-        ) : recentActivity.length === 0 ? (
-          <div style={{ padding: "30px", textAlign: "center", color: "#73695b" }}>No recent platform activity.</div>
-        ) : (
-          recentActivity.map((a, i) => (
-            <div key={i} style={{ display: "flex", alignItems: "center", gap: "16px", padding: "14px 20px", borderBottom: i < recentActivity.length - 1 ? "1px solid #ede8e0" : "none" }}>
-              <span style={{ color: "#73695b", fontSize: "0.8rem", minWidth: "60px" }}>{a.time}</span>
-              <span style={{ flex: 1, fontSize: "0.875rem", color: "#423b32" }}>{a.event}</span>
-              <span style={{ fontSize: "0.78rem", color: "#73695b" }}>{a.store}</span>
-              <Badge label={a.status} color={
-                a.status === "Delivered" ? "#059669" :
-                  a.status === "Cutting" ? "#d97706" :
-                    a.status === "Pending" ? "#941717" : "#0284c7"
-              } />
-            </div>
-          ))
-        )}
-      </div>
-    </div>
+    <DashboardOrdersOverview
+      endpoint="/super-admin/dashboard"
+      placeholderKpis={placeholderKpis}
+      labelToTab={labelToTab}
+      onNavigateTab={setActiveTab}
+      gridColsClass="grid-cols-2 sm:grid-cols-3 xl:grid-cols-6"
+      showStoreBadge={true}
+      ordersTabKey="orders"
+      ordersSubtext="Live queue across all stores from Cloud Firestore"
+    />
   );
 }
 
@@ -2215,6 +2130,20 @@ function ProductsTab() {
   });
   const [submittingEdit, setSubmittingEdit] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [selectedCategory, setSelectedCategory] = useState("all");
+  const [selectedStock, setSelectedStock] = useState<StockFilterValue>("all");
+  const [searchQuery, setSearchQuery] = useState("");
+
+  const filteredProducts = useMemo(
+    () =>
+      filterAdminProducts(products, {
+        category: selectedCategory,
+        stock: selectedStock,
+        search: searchQuery,
+        categories,
+      }),
+    [products, selectedCategory, selectedStock, searchQuery, categories]
+  );
 
   const fetchProds = async (showLoadingSpinner = true) => {
     if (showLoadingSpinner) setLoading(true);
@@ -2222,11 +2151,11 @@ function ProductsTab() {
       let res;
       try {
         res = await api.get<{ success: boolean; products: any[] }>(
-          `/super-admin/products?limit=100&all=true&_t=${Date.now()}`
+          `/super-admin/products?limit=500&all=true&_t=${Date.now()}`
         );
       } catch (_) {
         res = await api.get<{ success: boolean; products: any[] }>(
-          `/products?limit=100&all=true&_t=${Date.now()}`
+          `/products?limit=500&all=true&_t=${Date.now()}`
         );
       }
       if (res.data?.success && Array.isArray(res.data.products)) {
@@ -2527,27 +2456,38 @@ function ProductsTab() {
 
   return (
     <div>
-      <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", marginBottom: "20px", flexWrap: "wrap", gap: "12px" }}>
-        <button
-          className="btn btn-primary"
-          onClick={() => setShowAddModal(true)}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "8px",
-            padding: "10px 20px",
-            borderRadius: "10px",
-            fontWeight: 700,
-            cursor: "pointer",
-            backgroundColor: "#941717",
-            color: "#fff",
-            border: "none",
-          }}
-        >
-          <span className="material-symbols-outlined text-[18px]">add</span>
-          Add New Product
-        </button>
-      </div>
+      <ProductFilterBar
+        products={products}
+        categories={categories}
+        selectedCategory={selectedCategory}
+        onCategoryChange={setSelectedCategory}
+        selectedStock={selectedStock}
+        onStockChange={setSelectedStock}
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+        filteredCount={filteredProducts.length}
+        rightSlot={
+          <button
+            className="btn btn-primary"
+            onClick={() => setShowAddModal(true)}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
+              padding: "10px 20px",
+              borderRadius: "10px",
+              fontWeight: 700,
+              cursor: "pointer",
+              backgroundColor: "#941717",
+              color: "#fff",
+              border: "none",
+            }}
+          >
+            <span className="material-symbols-outlined text-[18px]">add</span>
+            Add New Product
+          </button>
+        }
+      />
 
       {/* Responsive styles for table actions and layout */}
       <style>{`
@@ -2582,8 +2522,14 @@ function ProductsTab() {
               </tr>
             </thead>
             <tbody>
-              {products.map((p, i) => (
-                <tr key={p.id || i} style={{ borderBottom: i < products.length - 1 ? "1px solid #ede8e0" : "none" }}>
+              {filteredProducts.length === 0 ? (
+                <tr>
+                  <td colSpan={7} style={{ padding: "36px 16px", textAlign: "center", color: "#73695b" }}>
+                    No products match the selected category or stock filter.
+                  </td>
+                </tr>
+              ) : filteredProducts.map((p, i) => (
+                <tr key={p.id || i} style={{ borderBottom: i < filteredProducts.length - 1 ? "1px solid #ede8e0" : "none" }}>
                   <td style={{ padding: "14px 16px", fontWeight: 700, color: "#171410" }}>
                     <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
                       {p.image && (

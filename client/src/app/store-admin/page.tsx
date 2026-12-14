@@ -31,11 +31,26 @@ import StoreTransfersSection from "@/components/store-admin/StoreTransfersSectio
 import Pagination from "@/components/common/Pagination";
 import StoreScheduleTab from "@/components/store-admin/StoreScheduleTab";
 import OrderEditModal from "@/components/store-admin/OrderEditModal";
-import DateFilterDropdown from "@/components/store-admin/DateFilterDropdown";
 import AdminTrackRiderModal, { TrackRiderTarget } from "@/components/store-admin/AdminTrackRiderModal";
 import PaymentsLedgerTab from "@/components/admin/PaymentsLedgerTab";
 import CustomerOrderHistoryModal from "@/components/admin/CustomerOrderHistoryModal";
 import RiderApkCard from "@/components/admin/RiderApkCard";
+import DashboardOrdersOverview from "@/components/admin/DashboardOrdersOverview";
+import ProductFilterBar, {
+  filterAdminProducts,
+  StockFilterValue,
+} from "@/components/admin/ProductFilterBar";
+import {
+  resolveOrderItemImage,
+  getOrderDisplayItems,
+  OrderPriceBreakdownPills,
+  AdminStatusBadge as Badge,
+  formatOrderDateTime,
+  type OrderDisplayItem,
+} from "@/components/admin/OrderCardHelpers";
+
+export { resolveOrderItemImage, getOrderDisplayItems, OrderPriceBreakdownPills };
+export type { OrderDisplayItem };
 
 // ─── Sidebar tabs ─────────────────────────────────────────────────────────────
 const TABS = [
@@ -65,500 +80,6 @@ const getSpecificDeliverySlot = (slot?: string, scheduledDeliveryDate?: string, 
     return s;
   }
   return null;
-};
-
-// ─── Visual Order Product Image & Cuts Resolver ────────────────────────────────
-export const resolveOrderItemImage = (it: any): string => {
-  if (it?.image && typeof it.image === "string" && it.image.trim()) return it.image.trim();
-  if (it?.img && typeof it.img === "string" && it.img.trim()) return it.img.trim();
-  if (it?.imageUrl && typeof it.imageUrl === "string" && it.imageUrl.trim()) return it.imageUrl.trim();
-
-  const nameLower = String(it?.name || it?.itemName || it?.title || "").toLowerCase();
-
-  // Mutton & Goat
-  if (nameLower.includes("mutton") || nameLower.includes("goat") || nameLower.includes("lamb") || nameLower.includes("khasi")) {
-    return "https://images.unsplash.com/photo-1603048588665-791ca8aea617?auto=format&fit=crop&w=300&q=80";
-  }
-  // Prawns & Seafood
-  if (nameLower.includes("prawn") || nameLower.includes("shrimp") || nameLower.includes("crab") || nameLower.includes("lobster")) {
-    return "https://images.unsplash.com/photo-1565680018434-b513d5e5fd47?auto=format&fit=crop&w=300&q=80";
-  }
-  // Fish
-  if (nameLower.includes("fish") || nameLower.includes("rohu") || nameLower.includes("katla") || nameLower.includes("pomfret") || nameLower.includes("salmon") || nameLower.includes("basa") || nameLower.includes("surmai") || nameLower.includes("hilsa")) {
-    return "https://images.unsplash.com/photo-1519708227418-c8fd9a32b7a2?auto=format&fit=crop&w=300&q=80";
-  }
-  // Eggs
-  if (nameLower.includes("egg") || nameLower.includes("anda")) {
-    return "https://images.unsplash.com/photo-1582722872445-44dc5f7e3c8f?auto=format&fit=crop&w=300&q=80";
-  }
-  // Chicken Wings & Lollipop
-  if (nameLower.includes("wing") || nameLower.includes("lollipop")) {
-    return "https://images.unsplash.com/photo-1567620832903-9fc6debc209f?auto=format&fit=crop&w=300&q=80";
-  }
-  // Chicken Drumstick, Leg, Tangdi, Ran
-  if (nameLower.includes("drumstick") || nameLower.includes("leg") || nameLower.includes("ran") || nameLower.includes("tangdi") || nameLower.includes("thigh")) {
-    return "https://images.unsplash.com/photo-1588767763784-48667a421685?auto=format&fit=crop&w=300&q=80";
-  }
-  // Chicken Boneless, Breast, Tikka Cut, Keema
-  if (nameLower.includes("boneless") || nameLower.includes("breast") || nameLower.includes("tikka") || nameLower.includes("keema") || nameLower.includes("cube") || nameLower.includes("fillet")) {
-    return "https://images.unsplash.com/photo-1604503468506-a8da13d82791?auto=format&fit=crop&w=300&q=80";
-  }
-
-  // General fresh chicken / fresh meat cut
-  return "https://images.unsplash.com/photo-1587593810167-a84920ea0781?auto=format&fit=crop&w=300&q=80";
-};
-
-export interface OrderDisplayItem {
-  name: string;
-  quantity: number | string;
-  image: string;
-  netWeight?: string;
-}
-
-export const getOrderDisplayItems = (order: any): OrderDisplayItem[] => {
-  if (Array.isArray(order?.items) && order.items.length > 0) {
-    return order.items.map((it: any) => ({
-      name: it.name || it.itemName || it.title || "Fresh Meat Cut",
-      quantity: it.quantity || it.qty || 1,
-      image: resolveOrderItemImage(it),
-      netWeight: it.netWeight || it.weight || "",
-    }));
-  }
-
-  const summary = String(order?.itemSummary || "").trim();
-  if (summary) {
-    const parts = summary.split(",").map((s: string) => s.trim()).filter(Boolean);
-    if (parts.length > 0) {
-      return parts.map((part: string) => {
-        const match = part.match(/^(.*?)(?:\s*[×xX]\s*(\d+))?$/);
-        const name = match && match[1] ? match[1].trim() : part;
-        const qty = match && match[2] ? parseInt(match[2], 10) : 1;
-        return {
-          name,
-          quantity: qty,
-          image: resolveOrderItemImage({ name }),
-          netWeight: "",
-        };
-      });
-    }
-  }
-
-  return [];
-};
-
-// ─── Compact Order Price Variables Breakdown Pills ───────────────────────────
-// Shows ONLY tags that directly increase (+Delivery, +Rain, +Tip) or decrease (-Discount) the payable total
-export const OrderPriceBreakdownPills = ({ order, align = "right" }: { order: any; align?: "right" | "left" }) => {
-  if (!order) return null;
-
-  const isPickup =
-    order.fulfillmentType === "pickup" ||
-    order.pickupMode === true ||
-    order.deliverySlot?.toLowerCase().includes("pickup") ||
-    order.customer?.address?.toLowerCase().includes("pickup");
-
-  const tipVal = Number(order.tipAmount ?? order.tip ?? 0);
-  const rainVal = Number(order.rainSurgeFee ?? order.rainFee ?? 0);
-
-  let deliveryFeeVal = 0;
-  if (!isPickup) {
-    if (order.deliveryFee != null && !isNaN(Number(order.deliveryFee))) {
-      deliveryFeeVal = Number(order.deliveryFee);
-    } else if (order.expressFee != null && !isNaN(Number(order.expressFee))) {
-      deliveryFeeVal = Number(order.expressFee);
-    }
-  }
-
-  const couponDiscount = Number(order.couponDiscount ?? (order.coupon?.discountAmount || 0));
-  const manualDiscount = Number(order.manualDiscount || 0);
-  const discountVal = Number(order.discountAmount || order.discount || (couponDiscount + manualDiscount) || 0);
-  const couponCode = order.couponCode || order.coupon?.code || null;
-  const isModified = Boolean(order.isModified || order.modificationReason);
-
-  const hasModifiers = tipVal > 0 || rainVal > 0 || discountVal > 0 || deliveryFeeVal > 0 || isModified;
-
-  // If nothing was added or deducted, show absolutely nothing (zero clutter)
-  if (!hasModifiers) return null;
-
-  return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        justifyContent: align === "right" ? "flex-end" : "flex-start",
-        flexWrap: "wrap",
-        gap: "4px",
-        marginTop: "3px",
-        maxWidth: align === "right" ? "300px" : "100%",
-        marginLeft: align === "right" ? "auto" : undefined,
-      }}
-    >
-      {/* 1. Added Delivery Fee (ONLY if > 0; never shown if Free) */}
-      {!isPickup && deliveryFeeVal > 0 && (
-        <span
-          title={`Delivery Fee added: +₹${deliveryFeeVal}`}
-          style={{
-            fontSize: "0.68rem",
-            fontWeight: 700,
-            color: "#44403c",
-            background: "#f5f5f4",
-            border: "1px solid #d6d3d1",
-            borderRadius: "4px",
-            padding: "1px 5px",
-            whiteSpace: "nowrap",
-          }}
-        >
-          +₹{deliveryFeeVal} Delivery Fee
-        </span>
-      )}
-
-      {/* 2. Added Rain Surge Fee (ONLY if > 0) */}
-      {rainVal > 0 && (
-        <span
-          title={`Rain Surge Fee added: +₹${rainVal}`}
-          style={{
-            fontSize: "0.68rem",
-            fontWeight: 700,
-            color: "#b45309",
-            background: "#fffbeb",
-            border: "1px solid #fde68a",
-            borderRadius: "4px",
-            padding: "1px 5px",
-            display: "inline-flex",
-            alignItems: "center",
-            gap: "2px",
-            whiteSpace: "nowrap",
-          }}
-        >
-          <span className="material-symbols-outlined text-[11px] leading-none">rainy</span>
-          +₹{rainVal} Rain
-        </span>
-      )}
-
-      {/* 3. Added Rider Tip (ONLY if > 0) */}
-      {tipVal > 0 && (
-        <span
-          title={`Rider Tip added by customer: +₹${tipVal}`}
-          style={{
-            fontSize: "0.68rem",
-            fontWeight: 700,
-            color: "#1d4ed8",
-            background: "#eff6ff",
-            border: "1px solid #bfdbfe",
-            borderRadius: "4px",
-            padding: "1px 5px",
-            display: "inline-flex",
-            alignItems: "center",
-            gap: "2px",
-            whiteSpace: "nowrap",
-          }}
-        >
-          <span className="material-symbols-outlined text-[11px] leading-none">volunteer_activism</span>
-          +₹{tipVal} Tip
-        </span>
-      )}
-
-      {/* 4. Reduced Discount (Coupon or Store Admin, ONLY if > 0) */}
-      {discountVal > 0 && (
-        <span
-          title={manualDiscount > 0 ? `Store Discount deducted: -₹${discountVal}` : `Coupon Discount deducted: -₹${discountVal}${couponCode ? ` (${couponCode})` : ""}`}
-          style={{
-            fontSize: "0.68rem",
-            fontWeight: 700,
-            color: "#15803d",
-            background: "#f0fdf4",
-            border: "1px solid #bbf7d0",
-            borderRadius: "4px",
-            padding: "1px 5px",
-            display: "inline-flex",
-            alignItems: "center",
-            gap: "2px",
-            whiteSpace: "nowrap",
-          }}
-        >
-          <span className="material-symbols-outlined text-[11px] leading-none">local_offer</span>
-          -₹{discountVal} {manualDiscount > 0 ? "Store Discount" : (couponCode ? `Discount (${couponCode})` : "Discount")}
-        </span>
-      )}
-
-      {/* 5. Revised Order (ONLY if items/weights were adjusted) */}
-      {isModified && (
-        <span
-          title={order.modificationReason ? `Order revised: ${order.modificationReason}` : "Order items/weights modified"}
-          style={{
-            fontSize: "0.68rem",
-            fontWeight: 700,
-            color: "#7e22ce",
-            background: "#faf5ff",
-            border: "1px solid #e9d5ff",
-            borderRadius: "4px",
-            padding: "1px 5px",
-            whiteSpace: "nowrap",
-          }}
-        >
-          Revised
-        </span>
-      )}
-    </div>
-  );
-};
-
-// ─── Reusable UI pieces ────────────────────────────────────────────────────────
-const KPICard = ({
-  icon,
-  label,
-  value,
-  sub,
-  color = "#941717",
-  onClick,
-  hasInfo = false,
-  infoText = "",
-}: {
-  icon: string;
-  label: string;
-  value: string;
-  sub: string;
-  color?: string;
-  onClick?: () => void;
-  hasInfo?: boolean;
-  infoText?: string;
-}) => {
-  const [hovered, setHovered] = useState(false);
-  const [active, setActive] = useState(false);
-
-  // Helper to extract clean trend (e.g., "↑ 18%")
-  const trendMatch = sub.match(/^[↑↓]\s*[\d.]+%?/);
-  const trend = trendMatch ? trendMatch[0] : null;
-  const cleanSub = trend ? sub.replace(trend, "").trim() : sub;
-
-  return (
-    <div
-      onClick={onClick}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => {
-        setHovered(false);
-        setActive(false);
-      }}
-      onMouseDown={() => setActive(true)}
-      onMouseUp={() => setActive(false)}
-      role={onClick ? "button" : undefined}
-      tabIndex={onClick ? 0 : undefined}
-      onKeyDown={(e) => {
-        if (onClick && (e.key === "Enter" || e.key === " ")) {
-          e.preventDefault();
-          onClick();
-        }
-      }}
-      style={{
-        position: "relative",
-        background: "linear-gradient(145deg, #ffffff 0%, #fcfaf7 100%)",
-        borderRadius: "16px",
-        padding: "14px 16px",
-        cursor: onClick ? "pointer" : "default",
-        userSelect: "none",
-        outline: "none",
-        transform: active
-          ? "translateY(2px) scale(0.985)"
-          : hovered
-            ? "translateY(-4px) scale(1.015)"
-            : "translateY(0) scale(1)",
-        boxShadow: hovered
-          ? `0 16px 28px -6px ${color}24, 0 8px 14px -4px rgba(0,0,0,0.05), inset 2px 2px 4px rgba(255,255,255,0.95), inset -2px -2px 6px rgba(0,0,0,0.03)`
-          : `0 8px 18px -6px rgba(0,0,0,0.05), 0 3px 8px -2px rgba(0,0,0,0.03), inset 2px 2px 4px rgba(255,255,255,0.95), inset -2px -2px 6px rgba(0,0,0,0.03)`,
-        border: `1.5px solid ${hovered ? color + "45" : "#ede8e0"}`,
-        transition: "all 240ms cubic-bezier(0.34, 1.56, 0.64, 1)",
-        overflow: "hidden",
-        display: "flex",
-        flexDirection: "column",
-        justifyContent: "space-between",
-        minHeight: "112px",
-      }}
-    >
-      {/* Top decorative accent pill */}
-      <div
-        style={{
-          position: "absolute",
-          top: 0,
-          left: 0,
-          right: 0,
-          height: "3px",
-          background: `linear-gradient(90deg, ${color} 0%, ${color}60 100%)`,
-          opacity: hovered ? 1 : 0.75,
-          transition: "opacity 200ms ease",
-        }}
-      />
-
-      {/* Decorative Faint Watermark Icon in background right corner */}
-      <div
-        style={{
-          position: "absolute",
-          right: "-6px",
-          bottom: "-10px",
-          color,
-          opacity: hovered ? 0.08 : 0.035,
-          pointerEvents: "none",
-          userSelect: "none",
-          transform: hovered ? "scale(1.1) rotate(-5deg)" : "scale(1) rotate(0deg)",
-          transition: "all 300ms ease",
-        }}
-      >
-        <span className="material-symbols-outlined text-[72px]">{icon}</span>
-      </div>
-
-      {/* Header Row: Left Icon Pod + Right Big Metric Value */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          marginBottom: "10px",
-          position: "relative",
-          zIndex: 1,
-        }}
-      >
-        {/* Left: Clay Icon Pod */}
-        <div
-          style={{
-            width: "38px",
-            height: "38px",
-            borderRadius: "11px",
-            background: `linear-gradient(135deg, ${color}18 0%, ${color}08 100%)`,
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-            boxShadow: `inset 2px 2px 4px rgba(255,255,255,0.8), inset -2px -2px 4px ${color}20`,
-            border: `1px solid ${color}30`,
-            transform: hovered ? "scale(1.08) rotate(3deg)" : "scale(1) rotate(0deg)",
-            transition: "transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1)",
-          }}
-        >
-          <span
-            className="material-symbols-outlined text-[20px]"
-            style={{ color, display: "block", lineHeight: 1 }}
-          >
-            {icon}
-          </span>
-        </div>
-
-        {/* Right: Big Metric Value */}
-        <div
-          style={{
-            textAlign: "right",
-            fontSize: "1.45rem",
-            fontWeight: 800,
-            color,
-            fontFamily: "Outfit, sans-serif",
-            lineHeight: 1,
-            letterSpacing: "-0.02em",
-          }}
-        >
-          {value}
-        </div>
-      </div>
-
-      {/* Bottom Content: Metric Label + Trend & Subtext */}
-      <div style={{ position: "relative", zIndex: 1, marginTop: "auto" }}>
-        <div
-          style={{
-            fontSize: "0.82rem",
-            fontWeight: 700,
-            color: "#2b251e",
-            letterSpacing: "-0.01em",
-            whiteSpace: "nowrap",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            display: "flex",
-            alignItems: "center",
-            gap: "5px",
-          }}
-          title={infoText || label}
-        >
-          <span>{label}</span>
-          {(hasInfo || infoText) && (
-            <span
-              className="material-symbols-outlined text-[13px] text-gray-400 hover:text-gray-700 cursor-help"
-              style={{ display: "inline-block", verticalAlign: "middle" }}
-              title={infoText || label}
-            >
-              info
-            </span>
-          )}
-        </div>
-
-        {/* Subtext info with optional trend chip */}
-        <div
-          style={{
-            fontSize: "0.7rem",
-            color: "#73695b",
-            marginTop: "3px",
-            fontWeight: 500,
-            lineHeight: 1.3,
-            display: "flex",
-            alignItems: "center",
-            flexWrap: "nowrap",
-            gap: "4px",
-            whiteSpace: "nowrap",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-          }}
-          title={sub}
-        >
-          {trend && (
-            <span
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                padding: "1px 5px",
-                borderRadius: "5px",
-                fontSize: "0.66rem",
-                fontWeight: 700,
-                background: trend.startsWith("↑") ? "#ecfdf5" : "#fef2f2",
-                color: trend.startsWith("↑") ? "#059669" : "#dc2626",
-                border: `1px solid ${trend.startsWith("↑") ? "#a7f3d0" : "#fecaca"}`,
-                flexShrink: 0,
-              }}
-            >
-              {trend}
-            </span>
-          )}
-          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            {cleanSub}
-          </span>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-const SectionTitle = ({ title, sub }: { title: string; sub?: string }) => (
-  <div style={{ margin: "20px 0 12px 0" }}>
-    <h2 style={{ fontSize: "1.05rem", fontWeight: 700, color: "#171410", margin: 0 }}>{title}</h2>
-    {sub && <p style={{ color: "#73695b", fontSize: "0.78rem", marginTop: "2px" }}>{sub}</p>}
-  </div>
-);
-
-const Badge = ({ label, color }: { label: string; color: string }) => (
-  <span style={{
-    background: color + "20",
-    color,
-    fontSize: "0.72rem",
-    fontWeight: 700,
-    padding: "3px 10px",
-    borderRadius: "99px",
-    border: `1px solid ${color}40`,
-    whiteSpace: "nowrap",
-  }}>{label}</span>
-);
-
-const formatOrderDateTime = (dateStr: any) => {
-  if (!dateStr) return "";
-  const d = new Date(dateStr);
-  if (isNaN(d.getTime())) return String(dateStr);
-  const day = String(d.getDate()).padStart(2, "0");
-  const month = String(d.getMonth() + 1).padStart(2, "0");
-  const year = d.getFullYear();
-  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: true });
-  return `${day}/${month}/${year}, ${time}`;
 };
 
 const OrderStatusPipeline = ({ status }: { status: string }) => {
@@ -728,96 +249,7 @@ const FileUploadButton = ({
 
 // ─── Tab Panels ───────────────────────────────────────────────────────────────
 
-let cachedStoreDashboardData: { range: string; page: number; kpis: any[]; latestOrders: any[]; totalItems: number } | null = null;
-
 function DashboardTab({ setActiveTab }: { setActiveTab: (t: string) => void }) {
-  const [timeRange, setTimeRange] = useState("all");
-  const [customStartDate, setCustomStartDate] = useState("");
-  const [customEndDate, setCustomEndDate] = useState("");
-  const [dashboardPage, setDashboardPage] = useState(1);
-  const [totalOrdersCount, setTotalOrdersCount] = useState(cachedStoreDashboardData?.range === "all" ? (cachedStoreDashboardData.totalItems || 0) : 0);
-  const [kpis, setKpis] = useState<any[]>(cachedStoreDashboardData?.range === "all" ? cachedStoreDashboardData.kpis : []);
-  const [latestOrders, setLatestOrders] = useState<any[]>(cachedStoreDashboardData?.range === "all" ? cachedStoreDashboardData.latestOrders : []);
-  const [loading, setLoading] = useState(!cachedStoreDashboardData || cachedStoreDashboardData?.range !== "all");
-
-  const loadData = (
-    range = timeRange,
-    start = customStartDate,
-    end = customEndDate,
-    p = dashboardPage,
-    silent = false
-  ) => {
-    if (!silent && (!cachedStoreDashboardData || cachedStoreDashboardData.range !== range || cachedStoreDashboardData.page !== p)) {
-      setLoading(true);
-    }
-    api.get<{
-      success: boolean;
-      kpis: any[];
-      latestOrders: any[];
-      pagination?: { page: number; pageSize: number; totalItems: number; totalPages: number };
-    }>(
-      "/store-admin/dashboard",
-      {
-        params: {
-          timeRange: range,
-          startDate: start || undefined,
-          endDate: end || undefined,
-          page: p,
-          limit: 50,
-        },
-      }
-    )
-      .then(res => {
-        if (res.data.success) {
-          const freshKpis = res.data.kpis || [];
-          const freshOrders = res.data.latestOrders || [];
-          const total = res.data.pagination?.totalItems ?? freshOrders.length;
-
-          cachedStoreDashboardData = {
-            range,
-            page: p,
-            kpis: freshKpis,
-            latestOrders: freshOrders,
-            totalItems: total,
-          };
-          setKpis(freshKpis);
-          setLatestOrders(freshOrders);
-          setTotalOrdersCount(total);
-        }
-      })
-      .catch(err => console.warn("Failed to load store-admin dashboard:", err))
-      .finally(() => setLoading(false));
-  };
-
-  useEffect(() => {
-    loadData(timeRange, customStartDate, customEndDate, dashboardPage);
-    const socket = getSocket();
-    const handleUpdate = () => {
-      loadData(timeRange, customStartDate, customEndDate, dashboardPage, true);
-    };
-    socket.on("orders:refreshed", handleUpdate);
-    socket.on("order:created", handleUpdate);
-    socket.on("order:status_updated", handleUpdate);
-    socket.on("order:status_changed", handleUpdate);
-    socket.on("inventory:updated", handleUpdate);
-
-    // 60-second silent backup polling (keeps scroll position intact)
-    const pollTimer = setInterval(() => {
-      if (typeof document === "undefined" || !document.hidden) {
-        loadData(timeRange, customStartDate, customEndDate, dashboardPage, true);
-      }
-    }, 60000);
-
-    return () => {
-      clearInterval(pollTimer);
-      socket.off("orders:refreshed", handleUpdate);
-      socket.off("order:created", handleUpdate);
-      socket.off("order:status_updated", handleUpdate);
-      socket.off("order:status_changed", handleUpdate);
-      socket.off("inventory:updated", handleUpdate);
-    };
-  }, [timeRange, customStartDate, customEndDate, dashboardPage]);
-
   const placeholderKpis = [
     { icon: "receipt_long", label: "Total orders", value: "—", sub: "All placed orders", color: "#1e3a8a", tab: "orders", hasInfo: true, infoText: "Total orders scheduled for delivery in selected date range" },
     { icon: "payments", label: "Total revenue", value: "—", sub: "Excluding cancellations", color: "#047857", tab: "orders", hasInfo: true, infoText: "Gross revenue of valid orders in selected date range" },
@@ -825,8 +257,6 @@ function DashboardTab({ setActiveTab }: { setActiveTab: (t: string) => void }) {
     { icon: "check_circle", label: "Total completed orders", value: "—", sub: "Successfully delivered", color: "#059669", tab: "orders", hasInfo: true, infoText: "Orders successfully delivered in selected date range" },
     { icon: "two_wheeler", label: "Total riders", value: "—", sub: "Delivery fleet partners", color: "#0284c7", tab: "riders", hasInfo: true, infoText: "Total registered delivery partners" },
   ];
-
-  const displayKpis = kpis.length > 0 ? kpis : placeholderKpis;
 
   const labelToTab: Record<string, string> = {
     "Total orders": "orders",
@@ -837,292 +267,16 @@ function DashboardTab({ setActiveTab }: { setActiveTab: (t: string) => void }) {
   };
 
   return (
-    <div>
-      {/* Top Header: Orders title + Date Range Dropdown Filter */}
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: "18px",
-          flexWrap: "wrap",
-          gap: "12px",
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
-          <h2 style={{ fontSize: "1.45rem", fontWeight: 800, color: "#171410", margin: 0 }}>
-            Orders
-          </h2>
-          <DateFilterDropdown
-            selectedRange={timeRange}
-            customStartDate={customStartDate}
-            customEndDate={customEndDate}
-            onApply={(range, start, end) => {
-              setTimeRange(range);
-              setCustomStartDate(start || "");
-              setCustomEndDate(end || "");
-              setDashboardPage(1);
-              loadData(range, start || "", end || "", 1);
-            }}
-          />
-        </div>
-      </div>
-
-      {/* 5 KPI Cards in responsive 5-column grid */}
-      <div
-        className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5"
-        style={{
-          gap: "14px",
-          marginBottom: "32px",
-        }}
-      >
-        {displayKpis.map(k => {
-          const targetTab = labelToTab[k.label] || (k.tab === "slots" ? "riders" : k.tab);
-          return (
-            <KPICard
-              key={k.label}
-              {...k}
-              onClick={targetTab ? () => setActiveTab(targetTab) : undefined}
-            />
-          );
-        })}
-      </div>
-
-      {/* Live order summary mini-list */}
-      <SectionTitle title="Latest Incoming Orders" sub="Live queue from Cloud Firestore" />
-      <div style={{ background: "#fff", border: "1px solid #ede8e0", borderRadius: "14px", overflow: "hidden" }}>
-        {loading ? (
-          <div style={{ padding: "30px", textAlign: "center", color: "#73695b" }}>Loading live orders from server…</div>
-        ) : latestOrders.length === 0 ? (
-          <div style={{ padding: "30px", textAlign: "center", color: "#73695b" }}>No active orders in queue for selected period</div>
-        ) : (
-          latestOrders.map((o, i, arr) => (
-            <div
-              key={o.orderId || o.id}
-              onClick={() => setActiveTab("orders")}
-              title="Click to view in Live Orders"
-              className="cursor-pointer transition-colors hover:bg-[#faf7f2]"
-              style={{
-                padding: "14px 18px",
-                borderBottom: i < arr.length - 1 ? "1px solid #ede8e0" : "none",
-                display: "flex",
-                alignItems: "center",
-                gap: "14px",
-                flexWrap: "wrap",
-                cursor: "pointer",
-              }}
-            >
-              <div style={{ flex: 1, minWidth: "220px" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                  <span style={{ fontWeight: 800, color: "#171410", fontSize: "0.92rem" }}>
-                    #{o.orderId || o.id}
-                  </span>
-                  <span style={{ color: "#423b32", fontWeight: 700, fontSize: "0.88rem" }}>
-                    — {o.customer?.name || "Customer"}
-                  </span>
-                  {o.customer?.phone && (
-                    <span style={{ color: "#0284c7", fontSize: "0.82rem", fontWeight: 600, display: "inline-flex", alignItems: "center", gap: "2px" }}>
-                      · <span className="material-symbols-outlined text-[14px]">call</span> {o.customer.phone}
-                    </span>
-                  )}
-                  {(o.receiverPhone || o.alternatePhone || o.customer?.receiverPhone || o.customer?.alternatePhone) && (() => {
-                    const altPhone = o.receiverPhone || o.alternatePhone || o.customer?.receiverPhone || o.customer?.alternatePhone;
-                    const altName = o.receiverName || o.alternateName || o.customer?.receiverName || o.customer?.alternateName;
-                    return (
-                      <span style={{
-                        color: "#059669",
-                        background: "#ecfdf5",
-                        border: "1px solid #a7f3d0",
-                        padding: "2px 7px",
-                        borderRadius: "6px",
-                        fontSize: "0.75rem",
-                        fontWeight: 700,
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: "3px",
-                        maxWidth: "100%",
-                        wordBreak: "break-word",
-                      }}>
-                        <span className="material-symbols-outlined text-[13px]">contact_phone</span>
-                        Alt: {altName ? `${altName} (${altPhone})` : altPhone}
-                      </span>
-                    );
-                  })()}
-                  {o.createdAt && (
-                    <span style={{
-                      fontSize: "0.72rem",
-                      color: "#78716c",
-                      background: "#f5f5f4",
-                      padding: "2px 7px",
-                      borderRadius: "6px",
-                      fontWeight: 600,
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "3px"
-                    }}>
-                      <span className="material-symbols-outlined text-[12px]">schedule</span>
-                      {formatOrderDateTime(o.createdAt)}
-                    </span>
-                  )}
-                </div>
-                {(() => {
-                  const displayItems = getOrderDisplayItems(o);
-                  if (displayItems.length === 0) {
-                    return (
-                      <div style={{ color: "#73695b", fontSize: "0.8rem", marginTop: "3px" }}>
-                        {o.itemSummary || "Fresh Meat Items"}
-                      </div>
-                    );
-                  }
-                  return (
-                    <div style={{
-                      display: "flex",
-                      alignItems: "center",
-                      flexWrap: "wrap",
-                      gap: "6px",
-                      marginTop: "6px",
-                      marginBottom: "2px"
-                    }}>
-                      {displayItems.map((item, idx) => (
-                        <div
-                          key={idx}
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: "6px",
-                            background: "#faf7f2",
-                            border: "1px solid #ebd9c8",
-                            borderRadius: "8px",
-                            padding: "3px 8px 3px 3px",
-                            maxWidth: "100%",
-                            boxShadow: "0 1px 2px rgba(0,0,0,0.03)",
-                          }}
-                        >
-                          <img
-                            src={item.image}
-                            alt={item.name}
-                            style={{
-                              width: "34px",
-                              height: "34px",
-                              borderRadius: "6px",
-                              objectFit: "cover",
-                              flexShrink: 0,
-                              border: "1px solid #e2dcd4",
-                              background: "#f5f5f4"
-                            }}
-                            onError={(e) => {
-                              (e.target as HTMLImageElement).src = "https://images.unsplash.com/photo-1587593810167-a84920ea0781?auto=format&fit=crop&w=200&q=80";
-                            }}
-                          />
-                          <div style={{ display: "flex", flexDirection: "column", minWidth: 0, lineHeight: 1.2 }}>
-                            <span style={{
-                              fontWeight: 700,
-                              fontSize: "0.8rem",
-                              color: "#292524",
-                              whiteSpace: "nowrap",
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              maxWidth: "200px",
-                            }}>
-                              {item.name}
-                            </span>
-                            <span style={{ fontSize: "0.72rem", color: "#941717", fontWeight: 800 }}>
-                              Qty: {item.quantity}{item.netWeight ? ` (${item.netWeight})` : ""}
-                            </span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  );
-                })()}
-                {(o.deliveryInstruction || o.customer?.deliveryInstruction || o.instruction || o.specialInstructions) && (
-                  <div
-                    style={{
-                      marginTop: "6px",
-                      background: "#fffbeb",
-                      border: "1.5px solid #fde68a",
-                      borderRadius: "8px",
-                      padding: "5px 10px",
-                      fontSize: "0.78rem",
-                      color: "#92400e",
-                      fontWeight: 600,
-                      display: "flex",
-                      alignItems: "flex-start",
-                      gap: "6px",
-                      width: "fit-content",
-                      maxWidth: "100%",
-                      wordBreak: "break-word",
-                      whiteSpace: "normal",
-                      lineHeight: 1.45,
-                      boxShadow: "0 1px 2px rgba(180, 83, 9, 0.05)",
-                    }}
-                  >
-                    <span className="material-symbols-outlined text-[15px] text-amber-700 flex-shrink-0 mt-0.5">edit_note</span>
-                    <div style={{ flex: 1, minWidth: 0, wordBreak: "break-word", whiteSpace: "normal" }}>
-                      <span style={{ fontWeight: 800, color: "#78350f" }}>Customer Instruction: </span>
-                      <span style={{ color: "#92400e", fontWeight: 600 }}>{o.deliveryInstruction || o.customer?.deliveryInstruction || o.instruction || o.specialInstructions}</span>
-                    </div>
-                  </div>
-                )}
-              </div>
-              <div style={{ textAlign: "right", display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
-                <div style={{ fontWeight: 900, color: "#941717", fontSize: "1rem", fontFamily: "Outfit, sans-serif" }}>₹{o.amount}</div>
-                <div style={{ color: "#73695b", fontSize: "0.75rem", fontWeight: 600 }}>{formatOrderDeliverySlotDisplay(o)}</div>
-                <OrderPriceBreakdownPills order={o} align="right" />
-              </div>
-              <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                  <Badge label={o.status} color={
-                    o.status === "Cancelled" || o.status === "Rejected"
-                      ? "#dc2626"
-                      : o.status === "Delivered" || o.status === "Completed"
-                      ? "#059669"
-                      : o.status === "Pending"
-                      ? "#941717"
-                      : o.status === "Cutting"
-                      ? "#d97706"
-                      : o.status === "Ready"
-                      ? "#2563eb"
-                      : o.status === "Out for Delivery"
-                      ? "#0284c7"
-                      : "#7c3aed"
-                  } />
-                  <span className="material-symbols-outlined text-[18px] text-gray-400">chevron_right</span>
-                </div>
-                {(o.status === "Delivered" || o.status === "Completed") && (o.deliveredAt || o.timeline?.find((t: any) => t.status === "Delivered")?.timestamp || o.updatedAt) && (
-                  <span style={{
-                    fontSize: "0.7rem",
-                    color: "#059669",
-                    fontWeight: 600,
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "3px"
-                  }}>
-                    <span className="material-symbols-outlined text-[12px]">task_alt</span>
-                    Delivered: {formatOrderDateTime(o.deliveredAt || o.timeline?.find((t: any) => t.status === "Delivered")?.timestamp || o.updatedAt)}
-                  </span>
-                )}
-              </div>
-            </div>
-          ))
-        )}
-      </div>
-
-      {totalOrdersCount > 0 && (
-        <div style={{ marginTop: "16px" }}>
-          <Pagination
-            currentPage={dashboardPage}
-            totalItems={totalOrdersCount}
-            pageSize={50}
-            onPageChange={(newPage) => {
-              setDashboardPage(newPage);
-              loadData(timeRange, customStartDate, customEndDate, newPage);
-            }}
-            itemLabel="orders"
-          />
-        </div>
-      )}
-    </div>
+    <DashboardOrdersOverview
+      endpoint="/store-admin/dashboard"
+      placeholderKpis={placeholderKpis}
+      labelToTab={labelToTab}
+      onNavigateTab={setActiveTab}
+      gridColsClass="grid-cols-2 sm:grid-cols-3 xl:grid-cols-5"
+      showStoreBadge={false}
+      ordersTabKey="orders"
+      ordersSubtext="Live queue from Cloud Firestore"
+    />
   );
 }
 
@@ -4469,29 +3623,53 @@ function LiveOrdersTab({ onOrderAdvanced, storeData }: { onOrderAdvanced?: (orde
 
 function ProductsStockTab() {
   const [products, setProducts] = useState<any[]>([]);
+  const [categories, setCategories] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [selectedCategory, setSelectedCategory] = useState("all");
+  const [selectedStock, setSelectedStock] = useState<StockFilterValue>("all");
+  const [searchQuery, setSearchQuery] = useState("");
 
-  const fetchProducts = () => {
-    setLoading(true);
-    api.get<{ success: boolean; products: any[] }>("/products?limit=50&all=true")
+  const fetchProducts = (showSpinner = true) => {
+    if (showSpinner) setLoading(true);
+    api.get<{ success: boolean; products: any[] }>("/products?limit=500&all=true")
       .then(res => {
         if (res.data.success) {
           setProducts(res.data.products || []);
         }
       })
       .catch(err => console.warn("Failed to fetch products:", err))
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (showSpinner) setLoading(false);
+      });
   };
 
   useEffect(() => {
-    fetchProducts();
+    fetchProducts(true);
+    api.get<{ success: boolean; categories: any[] }>("/categories")
+      .then(res => {
+        if (res.data.success && res.data.categories) {
+          setCategories(res.data.categories.filter((c: any) => c.slug !== "all"));
+        }
+      })
+      .catch(err => console.warn("Failed to fetch categories:", err));
   }, []);
+
+  const filteredProducts = useMemo(
+    () =>
+      filterAdminProducts(products, {
+        category: selectedCategory,
+        stock: selectedStock,
+        search: searchQuery,
+        categories,
+      }),
+    [products, selectedCategory, selectedStock, searchQuery, categories]
+  );
 
   const toggleStock = async (id: string, currentStock: boolean) => {
     try {
       await api.put(`/products/${id}`, { inStock: !currentStock });
       toast.success(!currentStock ? "Product marked in stock" : "Product marked out of stock", "Stock Updated");
-      fetchProducts();
+      fetchProducts(false);
     } catch (err) {
       toast.error("Failed to toggle stock status", "Stock Error");
     }
@@ -4499,11 +3677,36 @@ function ProductsStockTab() {
 
   return (
     <div>
+      <ProductFilterBar
+        products={products}
+        categories={categories}
+        selectedCategory={selectedCategory}
+        onCategoryChange={setSelectedCategory}
+        selectedStock={selectedStock}
+        onStockChange={setSelectedStock}
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+        filteredCount={filteredProducts.length}
+      />
+
       {loading ? (
         <div style={{ padding: "40px", textAlign: "center", color: "#73695b" }}>Loading products from Cloud Firestore…</div>
+      ) : filteredProducts.length === 0 ? (
+        <div
+          style={{
+            padding: "40px",
+            textAlign: "center",
+            color: "#73695b",
+            background: "#fff",
+            border: "1px solid #ede8e0",
+            borderRadius: "14px",
+          }}
+        >
+          No products match the selected category or stock filter.
+        </div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-          {products.map(p => (
+          {filteredProducts.map(p => (
             <div
               key={p.id}
               className="bg-white border border-[#ede8e0] rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shadow-xs"

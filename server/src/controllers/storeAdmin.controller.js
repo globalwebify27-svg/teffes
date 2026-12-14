@@ -72,6 +72,15 @@ const {
 } = require('../utils/etaCalculator');
 
 const {
+  parseDateToMillis,
+  formatDDMMYYYY_IST,
+  getCalendarDaysSinceOrderIST,
+  getOrderDeliveryDateIST,
+  isOrderInDateRange,
+  buildDashboardOrdersOverview,
+} = require('../services/dashboardMetrics.service');
+
+const {
   getStoreBatchConfig,
   updateStoreBatchConfig,
   evaluateRouteFeasibility,
@@ -103,157 +112,6 @@ const getEffectiveStoreId = (req) => {
 };
 
 /**
- * Safely parses any date/timestamp format from Firestore (Timestamp object, seconds, ISO string, Date) to milliseconds.
- */
-const parseDateToMillis = (val) => {
-  if (!val) return null;
-  if (typeof val?.toDate === 'function') {
-    try { return val.toDate().getTime(); } catch (_) {}
-  }
-  if (typeof val === 'object') {
-    const s = val._seconds ?? val.seconds;
-    if (typeof s === 'number') return s * 1000;
-  }
-  if (typeof val === 'number') return val;
-  if (typeof val === 'string') {
-    let t = new Date(val).getTime();
-    if (!isNaN(t)) return t;
-
-    // Normalize single-digit hours/minutes/seconds from legacy records e.g. T9:11:50 or T0:24:00
-    let s = val.trim();
-    s = s.replace(/T(\d):/, (m, h) => `T0${h}:`);
-    s = s.replace(/:(\d):/, (m, min) => `:0${min}:`);
-    s = s.replace(/:(\d)([^\d]|$)/, (m, sec, end) => `:0${sec}${end}`);
-
-    // Handle DD/MM/YYYY or DD-MM-YYYY
-    const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
-    if (dmy) {
-      s = `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}${s.slice(dmy[0].length)}`;
-    }
-
-    t = new Date(s).getTime();
-    if (!isNaN(t)) return t;
-  }
-  if (val instanceof Date) {
-    const t = val.getTime();
-    if (!isNaN(t)) return t;
-  }
-  return null;
-};
-
-/**
- * Formats a timestamp into DD/MM/YYYY in Indian Standard Time (IST).
- */
-const formatDDMMYYYY_IST = (dateInput) => {
-  const ms = parseDateToMillis(dateInput);
-  if (!ms) return '';
-  const istDate = new Date(ms + (5.5 * 60 * 60 * 1000));
-  const day = String(istDate.getUTCDate()).padStart(2, '0');
-  const month = String(istDate.getUTCMonth() + 1).padStart(2, '0');
-  const year = istDate.getUTCFullYear();
-  return `${day}/${month}/${year}`;
-};
-
-/**
- * Calculates calendar days elapsed between an order and today in IST.
- * - Order placed today in IST -> 0
- * - Order placed yesterday in IST -> 1
- * - Order placed N calendar days ago in IST -> N
- */
-const getCalendarDaysSinceOrderIST = (orderDateInput, refNowMs = Date.now()) => {
-  const orderMs = parseDateToMillis(orderDateInput);
-  if (!orderMs) return null;
-
-  const orderIST = new Date(orderMs + (5.5 * 60 * 60 * 1000));
-  const orderDayStartMs = Date.UTC(orderIST.getUTCFullYear(), orderIST.getUTCMonth(), orderIST.getUTCDate());
-
-  const nowIST = new Date(refNowMs + (5.5 * 60 * 60 * 1000));
-  const nowDayStartMs = Date.UTC(nowIST.getUTCFullYear(), nowIST.getUTCMonth(), nowIST.getUTCDate());
-
-  const diffDays = Math.round((nowDayStartMs - orderDayStartMs) / (24 * 60 * 60 * 1000));
-  return Math.max(0, diffDays);
-};
-
-/**
- * Resolves the operational delivery date for an order in YYYY-MM-DD IST format.
- * If order was placed after 8PM, or during half-day / holiday cutoff, or explicitly marked
- * for next-day delivery, it is credited to the date it is SCHEDULED TO BE DELIVERED.
- */
-const getOrderDeliveryDateIST = (order) => {
-  if (!order) return '';
-
-  // 1. Explicit scheduled delivery date (YYYY-MM-DD)
-  if (order.scheduledDeliveryDate && typeof order.scheduledDeliveryDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(order.scheduledDeliveryDate)) {
-    return order.scheduledDeliveryDate;
-  }
-
-  // 2. targetDeliveryTime converted to IST date string
-  const targetMs = parseDateToMillis(order.targetDeliveryTime);
-  if (targetMs) {
-    const istMs = targetMs + (5.5 * 60 * 60 * 1000);
-    return new Date(istMs).toISOString().slice(0, 10);
-  }
-
-  // 3. Fallback to createdAt / created_at / orderDate + next-day detection
-  const createdMs = parseDateToMillis(order.createdAt || order.created_at || order.orderDate);
-  if (createdMs) {
-    const slot = String(order.deliverySlot || '').toLowerCase();
-    const isNextDay = Boolean(
-      order.isNextDayOrder ||
-      slot.includes('tomorrow') ||
-      slot.includes('next-day') ||
-      slot.includes('9:00 am')
-    );
-    const istMs = createdMs + (5.5 * 60 * 60 * 1000) + (isNextDay ? 24 * 60 * 60 * 1000 : 0);
-    return new Date(istMs).toISOString().slice(0, 10);
-  }
-
-  return '';
-};
-
-/**
- * Checks if an order's scheduled delivery date matches the chosen time range.
- */
-const isOrderInDateRange = (order, timeRange = 'all', customStart = '', customEnd = '') => {
-  const mode = String(timeRange || 'all').toLowerCase();
-  if (mode === 'all') return true;
-
-  const deliveryDate = getOrderDeliveryDateIST(order);
-  // If an order has no identifiable delivery date, do NOT include it in specific date filters like 'today'
-  if (!deliveryDate) return false;
-
-  const todayIST = getTodayISTDateString();
-
-  const getPastDateIST = (daysAgo) => {
-    const todayMs = new Date(todayIST + 'T00:00:00Z').getTime();
-    return new Date(todayMs - (daysAgo * 24 * 60 * 60 * 1000)).toISOString().slice(0, 10);
-  };
-
-  switch (mode) {
-    case 'today':
-      return deliveryDate === todayIST;
-    case 'last7days':
-      return deliveryDate >= getPastDateIST(6) && deliveryDate <= todayIST;
-    case 'last30days':
-      return deliveryDate >= getPastDateIST(29) && deliveryDate <= todayIST;
-    case 'last90days':
-      return deliveryDate >= getPastDateIST(89) && deliveryDate <= todayIST;
-    case 'last12months':
-      return deliveryDate >= getPastDateIST(365) && deliveryDate <= todayIST;
-    case 'custom':
-      if (customStart && customEnd) {
-        return deliveryDate >= customStart && deliveryDate <= customEnd;
-      }
-      if (customStart) return deliveryDate >= customStart;
-      if (customEnd) return deliveryDate <= customEnd;
-      return true;
-    case 'all':
-    default:
-      return true;
-  }
-};
-
-/**
  * GET /api/store-admin/dashboard
  * Store Admin KPI summary & latest orders with operational delivery date filtering
  */
@@ -264,118 +122,34 @@ const getDashboardOverview = async (req, res, next) => {
     const customStart = req.query?.startDate || '';
     const customEnd = req.query?.endDate || '';
     const includeMigrated = req.query?.includeMigrated === 'true' || req.query?.includeMigrated === true;
+    const page = Math.max(1, parseInt(req.query?.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query?.limit, 10) || 50));
 
     const [orders, allRiders] = await Promise.all([
       getStoreOrders(storeId, null, { includeMigrated }),
       queryDocs('users', (ref) => ref.where('role', '==', 'rider')),
     ]);
 
-    // Authoritative date filtering based on operational delivery date
-    const filteredOrders = orders.filter((o) => isOrderInDateRange(o, timeRange, customStart, customEnd));
-
-    const totalOrdersCount = filteredOrders.length;
-    const totalRevenue = filteredOrders
-      .filter((o) => o.status !== 'Cancelled' && o.status !== 'Rejected')
-      .reduce((sum, o) => sum + (Number(o.amount || o.totalAmount || 0)), 0);
-
-    const pendingOrdersCount = filteredOrders.filter((o) =>
-      ['Pending', 'Cutting', 'Ready', 'Out for Delivery'].includes(o.status)
+    const activeRidersCount = allRiders.filter(
+      (r) => r.isActive !== false && (!r.storeId || resolveStoreId(r.storeId) === storeId)
     ).length;
 
-    const completedOrdersCount = filteredOrders.filter((o) =>
-      o.status === 'Delivered' || o.status === 'Completed'
-    ).length;
-
-    const totalRidersCount = allRiders.length;
-    const activeRidersCount = allRiders.filter((r) => r.isActive !== false && (!r.storeId || resolveStoreId(r.storeId) === storeId)).length;
-
-    // Formatted Indian revenue string
-    const formattedRevenue = new Intl.NumberFormat('en-IN', {
-      maximumFractionDigits: 1,
-      minimumFractionDigits: 0,
-    }).format(totalRevenue);
-
-    // Backend-side pagination for Latest Incoming Orders (50 items per page by default)
-    const page = Math.max(1, parseInt(req.query?.page, 10) || 1);
-    const limit = Math.min(100, Math.max(1, parseInt(req.query?.limit, 10) || 50));
-    const offset = (page - 1) * limit;
-    const totalPages = Math.ceil(totalOrdersCount / limit) || 1;
-    const pagedOrders = filteredOrders.slice(offset, offset + limit);
-
-    const kpis = [
-      {
-        icon: 'receipt_long',
-        label: 'Total orders',
-        value: `${totalOrdersCount}`,
-        sub: timeRange === 'today' ? "Today's placed orders" : timeRange === 'all' ? "All time placed orders" : 'In selected period',
-        color: '#1e3a8a',
-        tab: 'orders',
-        hasInfo: true,
-        infoText: 'Total orders scheduled for delivery in selected date range',
-      },
-      {
-        icon: 'payments',
-        label: 'Total revenue',
-        value: `₹${formattedRevenue}`,
-        sub: 'Excluding cancellations',
-        color: '#047857',
-        tab: 'orders',
-        hasInfo: true,
-        infoText: 'Gross revenue of valid orders in selected date range',
-      },
-      {
-        icon: 'pending_actions',
-        label: 'Total pending orders',
-        value: `${pendingOrdersCount}`,
-        sub: 'Pending, Cutting, Ready & In Transit',
-        color: '#b45309',
-        tab: 'orders',
-        hasInfo: true,
-        infoText: 'Orders currently awaiting cutting, packaging or doorstep delivery',
-      },
-      {
-        icon: 'check_circle',
-        label: 'Total completed orders',
-        value: `${completedOrdersCount}`,
-        sub: 'Successfully delivered',
-        color: '#059669',
-        tab: 'orders',
-        hasInfo: true,
-        infoText: 'Orders successfully delivered in selected date range',
-      },
-      {
-        icon: 'two_wheeler',
-        label: 'Total riders',
-        value: `${totalRidersCount}`,
-        sub: `${activeRidersCount} active on field`,
-        color: '#0284c7',
-        tab: 'riders',
-        hasInfo: true,
-        infoText: 'Total delivery fleet partners registered in system',
-      },
-    ];
+    const overview = buildDashboardOrdersOverview({
+      orders,
+      allRiders,
+      activeRidersCount,
+      timeRange,
+      customStart,
+      customEnd,
+      page,
+      limit,
+    });
 
     res.status(200).json({
       success: true,
       storeId,
       timeRange,
-      kpis,
-      statusBreakdown: {
-        all: totalOrdersCount,
-        new: filteredOrders.filter((o) => o.status === 'Pending').length,
-        cutting: filteredOrders.filter((o) => o.status === 'Cutting').length,
-        ready: filteredOrders.filter((o) => o.status === 'Ready').length,
-        inTransit: filteredOrders.filter((o) => o.status === 'Out for Delivery').length,
-        completed: completedOrdersCount,
-        others: filteredOrders.filter((o) => o.status === 'Cancelled' || o.status === 'Rejected').length,
-      },
-      latestOrders: pagedOrders,
-      pagination: {
-        page,
-        pageSize: limit,
-        totalItems: totalOrdersCount,
-        totalPages,
-      },
+      ...overview,
     });
   } catch (error) {
     next(error);
@@ -1199,7 +973,7 @@ const createManualOrder = async (req, res, next) => {
       couponCode: null,
       coupon: null,
       storeId,
-      storeName: storeId === 'S004' ? "TeFFe's — Doranda Hub" : "TeFFe's — Kishore Ganj Store",
+      storeName: String(storeDoc?.name || '').trim() || (storeId === 'S004' ? "TeFFe's — Doranda Hub" : "TeFFe's — Kishore Ganj"),
       deliverySlot: isPickup ? 'Store Pickup (Counter Takeaway)' : (deliverySlot || '90 Mins Express Delivery'),
       fulfillmentType: resolvedFulfillment,
       pickupMode: isPickup,

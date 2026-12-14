@@ -35,6 +35,11 @@ const {
   filterAndAggregatePayments,
   generatePaymentsCsv,
 } = require('../services/paymentLedger.service');
+const {
+  buildDashboardOrdersOverview,
+  buildStoreNameMap,
+  normalizeOrderStoreNames,
+} = require('../services/dashboardMetrics.service');
 
 const {
   getProducts,
@@ -55,152 +60,59 @@ const {
 
 /**
  * GET /api/super-admin/dashboard
- * Platform-wide KPIs & recent activity log (Firestore-backed)
+ * Platform-wide KPIs & latest incoming orders across all stores (mirrors Store Admin dashboard + Active stores card)
  */
 const getPlatformDashboard = async (req, res, next) => {
   try {
-    const [
-      ordersResult,
-      activeStores,
-      allRiders,
-      allCustomers,
-      productsResult,
-    ] = await Promise.all([
-      getPaginatedOrdersFS({ page: 1, limit: 150 }),
-      getActiveStores(),
+    const timeRange = (req.query?.timeRange || req.query?.filter || 'all').toLowerCase();
+    const customStart = req.query?.startDate || '';
+    const customEnd = req.query?.endDate || '';
+    const includeMigrated = req.query?.includeMigrated === 'true' || req.query?.includeMigrated === true;
+    const page = Math.max(1, parseInt(req.query?.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query?.limit, 10) || 50));
+
+    const [orders, allStores, allRiders] = await Promise.all([
+      getAllOrdersFS({ includeMigrated }),
+      getAllStores(),
       queryDocs('users', (ref) => ref.where('role', '==', 'rider')),
-      queryDocs('users', (ref) => ref.where('role', '==', 'customer')),
-      getProducts({ all: true, limit: 1000 }),
     ]);
 
-    const orders = ordersResult?.orders || [];
+    const storeNameMap = buildStoreNameMap(allStores);
+    const enrichedOrders = normalizeOrderStoreNames(orders, storeNameMap);
 
-    // Safe helper to convert any Firestore timestamp or ISO string into milliseconds
-    const toEpoch = (val) => {
-      if (!val) return 0;
-      if (val._seconds) return val._seconds * 1000;
-      if (val.seconds) return val.seconds * 1000;
-      const d = new Date(val);
-      return isNaN(d.getTime()) ? 0 : d.getTime();
-    };
-
-    // Calculate Indian Standard Time (IST, UTC+05:30) day bounds for accurate daily metrics
-    const now = new Date();
-    const istOffset = 5.5 * 60 * 60 * 1000;
-    const nowIST = new Date(now.getTime() + istOffset);
-    const istYear = nowIST.getUTCFullYear();
-    const istMonth = nowIST.getUTCMonth();
-    const istDate = nowIST.getUTCDate();
-
-    const startTodayISTUtcEpoch = Date.UTC(istYear, istMonth, istDate) - istOffset;
-    const startYesterdayISTUtcEpoch = startTodayISTUtcEpoch - 24 * 60 * 60 * 1000;
-
-    // Filter orders by creation date
-    const todayOrders = orders.filter((o) => toEpoch(o.createdAt) >= startTodayISTUtcEpoch);
-    const yesterdayOrders = orders.filter((o) => {
-      const t = toEpoch(o.createdAt);
-      return t >= startYesterdayISTUtcEpoch && t < startTodayISTUtcEpoch;
-    });
-
-    // Orders trend calculation
-    const todayOrdersCount = todayOrders.length;
-    let ordersTrendSub = '';
-    if (yesterdayOrders.length > 0) {
-      const diff = todayOrdersCount - yesterdayOrders.length;
-      const pct = Math.round((diff / yesterdayOrders.length) * 100);
-      ordersTrendSub = pct >= 0 ? `↑ ${pct}% vs yesterday` : `↓ ${Math.abs(pct)}% vs yesterday`;
-    } else if (todayOrdersCount > 0) {
-      ordersTrendSub = `↑ ${todayOrdersCount} placed today`;
-    } else {
-      ordersTrendSub = 'No orders today';
-    }
-
-    // Revenue calculation (orders delivered today)
-    const todayDeliveredOrders = todayOrders.filter((o) => o.status === 'Delivered');
-    const todayRevenue = todayDeliveredOrders.reduce((acc, curr) => acc + (Number(curr.amount) || 0), 0);
-
-    // Platform metrics
-    const activeRiders = allRiders.filter((r) => r.isActive !== false);
+    const activeStores = (allStores || []).filter(
+      (s) => s.status === 'Active' && s.isOpen !== false
+    );
     const activeStoresCount = activeStores.length;
-    const activeRidersCount = activeRiders.length;
-    const onDeliveryRidersCount = allRiders.filter((r) => r.riderStatus === 'On Delivery').length;
+    const activeRidersCount = allRiders.filter((r) => r.isActive !== false).length;
 
-    // Customers metrics
-    const totalCustomersCount = allCustomers.length;
-    const verifiedCustomersCount = allCustomers.filter((c) => c.isVerified !== false).length;
-
-    // Products metrics from master catalog (handling object return from getProducts)
-    const catalogProducts = Array.isArray(productsResult)
-      ? productsResult
-      : (productsResult?.products || []);
-    const totalProductsCount = productsResult?.total ?? catalogProducts.length;
-    const inStockProductsCount = catalogProducts.filter(
-      (p) => p.inStock !== false
-    ).length;
-    const categoryCount = new Set(catalogProducts.map((p) => p.category).filter(Boolean)).size || 3;
-
-    const kpis = [
-      {
-        icon: 'inventory_2',
-        label: 'Total Orders Today',
-        value: `${todayOrdersCount}`,
-        sub: ordersTrendSub,
-        color: '#941717',
-        tab: 'orders',
-      },
-      {
-        icon: 'payments',
-        label: 'Revenue Today',
-        value: `₹${todayRevenue.toLocaleString('en-IN')}`,
-        sub: `Across ${activeStoresCount} active stores`,
-        color: '#c28114',
-        tab: 'orders',
-      },
-      {
-        icon: 'storefront',
-        label: 'Active Stores',
-        value: `${activeStoresCount}`,
-        sub: activeStores.map((s) => s.name).join(', ') || 'Ranchi Kishore Ganj, Doranda',
-        color: '#059669',
-        tab: 'stores',
-      },
-      {
-        icon: 'two_wheeler',
-        label: 'Active Riders',
-        value: `${activeRidersCount}`,
-        sub: `${onDeliveryRidersCount} out for delivery`,
-        color: '#7c3aed',
-        tab: 'riders',
-      },
-      {
-        icon: 'group',
-        label: 'Total Customers',
-        value: `${totalCustomersCount}`,
-        sub: `${verifiedCustomersCount} verified platform accounts`,
-        color: '#0284c7',
-        tab: 'customers',
-      },
-      {
-        icon: 'restaurant',
-        label: 'Total Products',
-        value: `${totalProductsCount}`,
-        sub: `${inStockProductsCount} in stock across ${categoryCount} categories`,
-        color: '#d97706',
-        tab: 'products',
-      },
-    ];
-
-    const recentActivity = orders.slice(0, 10).map((o) => ({
-      time: o.createdAt ? new Date(o.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Just now',
-      event: `Order #${o.orderId || o.id} ${(o.status || 'Pending').toLowerCase()} for ${o.customer?.name || 'Customer'}`,
-      store: o.storeName || 'Kishore Ganj',
-      status: o.status || 'Pending',
-    }));
+    const overview = buildDashboardOrdersOverview({
+      orders: enrichedOrders,
+      allRiders,
+      activeRidersCount,
+      timeRange,
+      customStart,
+      customEnd,
+      page,
+      limit,
+      extraKpis: [
+        {
+          icon: 'storefront',
+          label: 'Active stores',
+          value: `${activeStoresCount}`,
+          sub: activeStores.map((s) => s.name).join(', ') || 'Operational fulfillment hubs',
+          color: '#059669',
+          tab: 'stores',
+          hasInfo: true,
+          infoText: 'Total active fulfillment stores across the platform',
+        },
+      ],
+    });
 
     res.status(200).json({
       success: true,
-      kpis,
-      recentActivity,
+      timeRange,
+      ...overview,
     });
   } catch (error) {
     next(error);
@@ -1447,33 +1359,48 @@ const getAllOrders = async (req, res, next) => {
     const { page, limit, status, area, date, storeId } = req.query || {};
 
     if (page !== undefined || limit !== undefined) {
-      const result = await getPaginatedOrdersFS({
-        page: parseInt(page, 10) || 1,
-        limit: parseInt(limit, 10) || 50,
-        status,
-        area,
-        date,
-        storeId,
-      });
+      const [result, allStores] = await Promise.all([
+        getPaginatedOrdersFS({
+          page: parseInt(page, 10) || 1,
+          limit: parseInt(limit, 10) || 50,
+          status,
+          area,
+          date,
+          storeId,
+        }),
+        getAllStores(),
+      ]);
+
+      const normalizedOrders = normalizeOrderStoreNames(
+        result.orders,
+        buildStoreNameMap(allStores)
+      );
 
       return res.status(200).json({
         success: true,
-        count: result.orders.length,
+        count: normalizedOrders.length,
         totalCount: result.totalCount,
         page: result.page,
         pageSize: result.pageSize,
         totalPages: result.totalPages,
-        orders: result.orders,
+        orders: normalizedOrders,
       });
     }
 
     // Fallback if page not provided
-    const orders = await getAllOrdersFS();
+    const [orders, allStores] = await Promise.all([
+      getAllOrdersFS(),
+      getAllStores(),
+    ]);
+    const normalizedOrders = normalizeOrderStoreNames(
+      orders,
+      buildStoreNameMap(allStores)
+    );
     res.status(200).json({
       success: true,
-      count: orders.length,
-      totalCount: orders.length,
-      orders,
+      count: normalizedOrders.length,
+      totalCount: normalizedOrders.length,
+      orders: normalizedOrders,
     });
   } catch (error) {
     next(error);

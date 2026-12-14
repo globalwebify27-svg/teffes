@@ -172,7 +172,6 @@ const createOrder = async (req, res, next) => {
     // Resolve Doranda store aliases (S002 or S004) to canonical S004
     const rawStoreId = String(storeId || 'S001').trim();
     const resolvedStoreId = (rawStoreId === 'S002' || rawStoreId === 'S004') ? 'S004' : rawStoreId;
-    const resolvedStoreName = (resolvedStoreId === 'S004') ? "TeFFe's — Doranda Hub" : (storeName || "TeFFe's Store");
 
     // Guard: strictly block order creation if store is missing, paused, or offline
     const storeDoc = await getDoc('stores', resolvedStoreId);
@@ -182,6 +181,11 @@ const createOrder = async (req, res, next) => {
         message: storeDoc?.emergencyNotice || 'Our store is currently paused and not accepting new orders. Please check back shortly.',
       });
     }
+
+    const resolvedStoreName =
+      String(storeDoc.name || '').trim() ||
+      storeName ||
+      (resolvedStoreId === 'S004' ? "TeFFe's — Doranda Hub" : "TeFFe's Store");
 
     // Check special schedule for today (closed holidays allow prebooking for next open morning at 9:00 AM)
     const nowUtc = new Date();
