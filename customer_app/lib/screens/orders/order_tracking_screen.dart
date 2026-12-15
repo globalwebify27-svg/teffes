@@ -106,6 +106,13 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> with SingleTi
       if (res.data != null && res.data['success'] == true && res.data['order'] != null) {
         if (mounted) {
           final updated = OrderModel.fromJson(res.data['order'] as Map<String, dynamic>);
+          List<LatLng>? serverPolyPts;
+          if (updated.routePolyline != null && updated.routePolyline!.isNotEmpty) {
+            try {
+              final decoded = _decodePolyline(updated.routePolyline!);
+              if (decoded.length >= 2) serverPolyPts = decoded;
+            } catch (_) {}
+          }
           setState(() {
             _serverOrder = updated;
             if (_serverOrder?.rider == null || _serverOrder?.rider?.name?.trim().isEmpty == true) {
@@ -114,6 +121,8 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> with SingleTi
               _liveEtaMinutes = null;
               _liveRoadDistanceKm = null;
               _livePolylinePoints = null;
+            } else if (serverPolyPts != null) {
+              _livePolylinePoints = serverPolyPts;
             }
           });
         }

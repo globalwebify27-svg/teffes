@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'core/services/rider_fcm_service.dart';
+import 'core/services/rider_foreground_location_service.dart';
 import 'core/theme/app_theme.dart';
 import 'providers/rider_auth_provider.dart';
 import 'providers/rider_location_provider.dart';
@@ -16,6 +17,7 @@ final GlobalKey<NavigatorState> riderNavigatorKey = GlobalKey<NavigatorState>();
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  RiderForegroundLocationService.init();
 
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(

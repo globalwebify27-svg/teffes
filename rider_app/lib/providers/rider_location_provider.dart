@@ -1,14 +1,18 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/constants/api_endpoints.dart';
 import '../core/network/api_client.dart';
+import '../core/services/rider_foreground_location_service.dart';
 
 class RiderLocationProvider with ChangeNotifier {
   final ApiClient _api = ApiClient();
 
   bool _hasLocationPermission = false;
+  bool _hasBackgroundPermission = false;
+  bool _isIgnoringBatteryOpt = true;
   bool _isServiceEnabled = false;
   String? _blockReason;
   double? _currentLat;
@@ -23,6 +27,8 @@ class RiderLocationProvider with ChangeNotifier {
 
   bool get hasLocationPermission => _hasLocationPermission;
   bool get isPermissionGranted => _hasLocationPermission;
+  bool get hasBackgroundPermission => _hasBackgroundPermission;
+  bool get isIgnoringBatteryOpt => _isIgnoringBatteryOpt;
   bool get isServiceEnabled => _isServiceEnabled;
   String? get blockReason => _blockReason;
   bool get hasRealFix => _currentLat != null && _currentLng != null && _currentLat != 0.0 && _currentLng != 0.0;
@@ -32,10 +38,32 @@ class RiderLocationProvider with ChangeNotifier {
   double get longitude => _currentLng ?? 0.0;
   double get currentSpeedKmh => _currentSpeedKmh;
   String get currentAddress => _currentAddress;
-  bool get isBroadcasting => _telemetryTimer != null && _telemetryTimer!.isActive;
+  bool get isBroadcasting => _telemetryActive;
 
   RiderLocationProvider() {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        FlutterForegroundTask.addTaskDataCallback(_handleBackgroundTaskData);
+      } catch (_) {}
+    }
     verifyLiveLocationAccess();
+  }
+
+  void _handleBackgroundTaskData(Object data) {
+    if (data is Map) {
+      final lat = (data['lat'] as num?)?.toDouble();
+      final lng = (data['lng'] as num?)?.toDouble();
+      final speed = (data['speedKmh'] as num?)?.toDouble();
+      if (lat != null && lng != null && lat != 0.0 && lng != 0.0) {
+        _currentLat = lat;
+        _currentLng = lng;
+        if (speed != null && speed.isFinite) {
+          _currentSpeedKmh = speed;
+        }
+        _lastSentAt = DateTime.now();
+        notifyListeners();
+      }
+    }
   }
 
   Future<void> init() async {
@@ -54,10 +82,13 @@ class RiderLocationProvider with ChangeNotifier {
       final permOk = status == LocationPermission.always || status == LocationPermission.whileInUse;
 
       _isServiceEnabled = serviceEnabled;
+      _hasBackgroundPermission = status == LocationPermission.always;
+      _isIgnoringBatteryOpt = await RiderForegroundLocationService.isIgnoringBatteryOptimizations();
       final allowed = serviceEnabled && permOk;
 
       if (!allowed) {
         _hasLocationPermission = false;
+        _hasBackgroundPermission = false;
         if (!serviceEnabled) {
           _blockReason = 'Phone GPS / Location Service is turned OFF. Please enable GPS to continue.';
         } else if (status == LocationPermission.deniedForever) {
@@ -133,6 +164,8 @@ class RiderLocationProvider with ChangeNotifier {
 
       final granted = await verifyLiveLocationAccess();
       if (granted) {
+        await RiderForegroundLocationService.requestBackgroundPermissions();
+        await verifyLiveLocationAccess(notify: false);
         await fetchCurrentPosition();
       }
       return granted;
@@ -143,6 +176,15 @@ class RiderLocationProvider with ChangeNotifier {
       notifyListeners();
       return false;
     }
+  }
+
+  Future<void> fixBackgroundTrackingPermissions() async {
+    await RiderForegroundLocationService.requestBackgroundPermissions();
+    final perm = await Geolocator.checkPermission();
+    if (perm != LocationPermission.always) {
+      await Geolocator.openAppSettings();
+    }
+    await verifyLiveLocationAccess();
   }
 
   Future<Position?> fetchCurrentPosition() async {
@@ -200,40 +242,39 @@ class RiderLocationProvider with ChangeNotifier {
       return;
     }
 
-    final normalizedOrderId = (activeOrderId != null && activeOrderId.isNotEmpty) ? activeOrderId : null;
+    final normalizedOrderId = (activeOrderId != null && activeOrderId.trim().isNotEmpty) ? activeOrderId.trim() : null;
+    final orderChanged = _activeBroadcastOrderId != normalizedOrderId;
+    _activeBroadcastOrderId = normalizedOrderId;
+
+    // Always keep native Android ForegroundService synchronized (runs in isolated background service even when screen is off)
+    RiderForegroundLocationService.syncService(
+      activeOrderId: normalizedOrderId,
+      dutyOnline: dutyOnline,
+    );
+
     if (_telemetryActive &&
-        _activeBroadcastOrderId == normalizedOrderId &&
-        (_positionSubscription != null || (_telemetryTimer != null && _telemetryTimer!.isActive))) {
+        !orderChanged &&
+        _positionSubscription != null &&
+        _telemetryTimer != null &&
+        _telemetryTimer!.isActive) {
       return;
     }
 
     _telemetryActive = true;
-    _activeBroadcastOrderId = normalizedOrderId;
     _telemetryTimer?.cancel();
     _positionSubscription?.cancel();
 
     // 1. Immediate initial fix & broadcast
     _broadcastCurrentLocation(normalizedOrderId);
 
-    // 2. Continuous foreground-service GPS stream (survives Google Maps / screen lock)
+    // 2. UI-isolate foreground stream for live speed/distance HUD while screen is active
     try {
-      final LocationSettings streamSettings = defaultTargetPlatform == TargetPlatform.android
-          ? AndroidSettings(
-              accuracy: LocationAccuracy.bestForNavigation,
-              distanceFilter: 10,
-              intervalDuration: const Duration(seconds: 5),
-              foregroundNotificationConfig: const ForegroundNotificationConfig(
-                notificationTitle: "TeFFe's Rider Active",
-                notificationText: 'Sharing live GPS location for active deliveries',
-                enableWakeLock: true,
-              ),
-            )
-          : const LocationSettings(
-              accuracy: LocationAccuracy.bestForNavigation,
-              distanceFilter: 10,
-            );
-
-      _positionSubscription = Geolocator.getPositionStream(locationSettings: streamSettings).listen(
+      _positionSubscription = Geolocator.getPositionStream(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.bestForNavigation,
+          distanceFilter: 8,
+        ),
+      ).listen(
         (Position pos) async {
           _currentLat = pos.latitude;
           _currentLng = pos.longitude;
@@ -241,7 +282,7 @@ class RiderLocationProvider with ChangeNotifier {
           notifyListeners();
 
           final now = DateTime.now();
-          if (_lastSentAt == null || now.difference(_lastSentAt!).inSeconds >= 4) {
+          if (_lastSentAt == null || now.difference(_lastSentAt!).inSeconds >= 5) {
             try {
               await _sendLocationPayload(pos.latitude, pos.longitude, _activeBroadcastOrderId);
             } catch (e) {
@@ -251,13 +292,18 @@ class RiderLocationProvider with ChangeNotifier {
         },
         onError: (err) {
           debugPrint('[Rider GPS Stream] Stream error: $err');
+          _positionSubscription = null;
+        },
+        onDone: () {
+          _positionSubscription = null;
         },
       );
     } catch (e) {
       debugPrint('[Rider GPS Stream] Could not start stream: $e');
+      _positionSubscription = null;
     }
 
-    // 3. Fallback heartbeat every 10 seconds when stationary so Last GPS stays fresh
+    // 3. UI fallback heartbeat every 10s when app is open and stationary (screen-off pings are handled by RiderForegroundLocationService)
     _telemetryTimer = Timer.periodic(const Duration(seconds: 10), (_) {
       final sinceLast = _lastSentAt == null ? 999 : DateTime.now().difference(_lastSentAt!).inSeconds;
       if (sinceLast >= 9) {
@@ -290,11 +336,17 @@ class RiderLocationProvider with ChangeNotifier {
     _positionSubscription = null;
     _telemetryTimer?.cancel();
     _telemetryTimer = null;
+    RiderForegroundLocationService.stop();
     debugPrint('[Rider GPS Broadcast] Stopped broadcast stream.');
   }
 
   @override
   void dispose() {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        FlutterForegroundTask.removeTaskDataCallback(_handleBackgroundTaskData);
+      } catch (_) {}
+    }
     _positionSubscription?.cancel();
     _telemetryTimer?.cancel();
     super.dispose();

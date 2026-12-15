@@ -86,7 +86,7 @@ export default function DashboardPage() {
 
   // Live Track Rider Modal state
   const [trackingOrder, setTrackingOrder] = useState<any | null>(null);
-  const [liveRiderCoords, setLiveRiderCoords] = useState<{ lat: number; lng: number; eta?: string } | null>(null);
+  const [liveRiderCoords, setLiveRiderCoords] = useState<{ lat: number; lng: number; eta?: string; polyline?: string } | null>(null);
 
   // New modal states
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
@@ -249,11 +249,12 @@ export default function DashboardPage() {
         (publicOrderId && data.orderId === publicOrderId) ||
         (docOrderId && data.orderId === docOrderId)
       ) {
-        setLiveRiderCoords({
+        setLiveRiderCoords((prev) => ({
           lat: Number(data.lat),
           lng: Number(data.lng),
           eta: data.eta || "12 mins",
-        });
+          polyline: typeof data.polyline === "string" && data.polyline.length > 0 ? data.polyline : prev?.polyline,
+        }));
       }
     };
 
@@ -278,7 +279,7 @@ export default function DashboardPage() {
     };
   }, [trackingOrder?.orderId, trackingOrder?.id, trackingOrder?._id]);
 
-  // Safety net adaptive polling: Only runs every 12s while live tracking modal is open and active
+  // Fetch fresh tracking details (road polyline + rider trail) immediately on open and poll every 12s while active
   useEffect(() => {
     if (!trackingOrder) return;
     const currentStatus = trackingOrder.status || trackingOrder.rawOrder?.status;
@@ -287,7 +288,7 @@ export default function DashboardPage() {
     const targetId = trackingOrder.orderId || trackingOrder.id;
     if (!targetId) return;
 
-    const interval = setInterval(async () => {
+    const syncOrderTracking = async () => {
       try {
         const res = await api.get<{ success: boolean; order: any }>(`/orders/${targetId}`);
         if (res.data?.success && res.data?.order) {
@@ -303,18 +304,22 @@ export default function DashboardPage() {
           }
           setTrackingOrder((prev: any) => (prev ? { ...prev, ...fresh } : fresh));
           if (fresh.rider?.lat && fresh.rider?.lng) {
-            setLiveRiderCoords({
+            setLiveRiderCoords((prev) => ({
               lat: Number(fresh.rider.lat),
               lng: Number(fresh.rider.lng),
               eta: fresh.remainingTransitMinutes ? `${fresh.remainingTransitMinutes} mins` : "12 mins",
-            });
+              polyline: fresh.routePolyline || prev?.polyline,
+            }));
           }
           if (["Delivered", "Cancelled"].includes(fresh.status)) {
             clearInterval(interval);
           }
         }
       } catch (_) { }
-    }, 12000);
+    };
+
+    syncOrderTracking();
+    const interval = setInterval(syncOrderTracking, 12000);
 
     return () => clearInterval(interval);
   }, [trackingOrder?.orderId, trackingOrder?.id, trackingOrder?.status]);
@@ -2393,6 +2398,8 @@ export default function DashboardPage() {
                   customerLng={trackingOrder.customerLng || trackingOrder.customer?.lng || 85.3154}
                   customerAddress={trackingOrder.customerAddress || trackingOrder.customer?.address || "Your Kitchen"}
                   orderStatus={trackingOrder.status || trackingOrder.rawOrder?.status || "Out for Delivery"}
+                  routePolyline={liveRiderCoords?.polyline || trackingOrder.routePolyline || ""}
+                  trail={Array.isArray(trackingOrder.riderTrail) ? trackingOrder.riderTrail : undefined}
                   showRiderMarker={Boolean(liveRiderCoords?.lat || trackingOrder.rider?.lat)}
                   className="h-52 w-full rounded-2xl overflow-hidden shadow-inner"
                 />

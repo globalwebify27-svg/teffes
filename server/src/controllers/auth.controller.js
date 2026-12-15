@@ -23,17 +23,29 @@ const REFRESH_COOKIE_OPTIONS = {
   path: '/api/auth',
 };
 
+const hashRefreshTokenForStorage = async (token) => {
+  const sha256Hex = crypto.createHash('sha256').update(token).digest('hex');
+  const salt = await bcrypt.genSalt(10);
+  return bcrypt.hash(sha256Hex, salt);
+};
+
+const verifyStoredRefreshToken = async (rawToken, storedHash) => {
+  const sha256Hex = crypto.createHash('sha256').update(rawToken).digest('hex');
+  if (await bcrypt.compare(sha256Hex, storedHash)) return true;
+  // Backward compatibility for tokens stored prior to SHA-256 pre-hashing
+  return bcrypt.compare(rawToken, storedHash);
+};
+
 /**
- * Helper: Create token pair and set refresh token cookie (Pure Firestore)
+ * Helper: Create token pair, persist hashed refresh token, and set cookie (Pure Firestore)
  */
-const issueTokens = async (user, res) => {
+const issueTokenPair = async (user, res) => {
   const userId = String(user.id || user._id);
   const accessToken = signAccessToken({ id: userId, role: user.role });
   const refreshToken = signRefreshToken({ id: userId });
 
-  // Hash and store refresh token in Firestore
-  const salt = await bcrypt.genSalt(10);
-  const hashedRefreshToken = await bcrypt.hash(refreshToken, salt);
+  // Pre-hash full JWT with SHA-256 before bcrypt so >72-byte signature/jti changes are never truncated
+  const hashedRefreshToken = await hashRefreshTokenForStorage(refreshToken);
   const now = new Date().toISOString();
 
   await updateDoc('users', userId, {
@@ -42,9 +54,14 @@ const issueTokens = async (user, res) => {
     updatedAt: now,
   }).catch(() => {});
 
-  // Set httpOnly cookie
+  // Set httpOnly cookie for web clients
   res.cookie('refreshToken', refreshToken, REFRESH_COOKIE_OPTIONS);
 
+  return { accessToken, refreshToken };
+};
+
+const issueTokens = async (user, res) => {
+  const { accessToken } = await issueTokenPair(user, res);
   return accessToken;
 };
 
@@ -164,12 +181,13 @@ const verifyOTPHandler = async (req, res, next) => {
       await updateDoc('users', user.id || user._id, { isVerified: true, updatedAt: now });
     }
 
-    const accessToken = await issueTokens(user, res);
+    const { accessToken, refreshToken } = await issueTokenPair(user, res);
 
     res.status(200).json({
       success: true,
       message: isNewUser ? 'Account created successfully' : 'Login successful',
       accessToken,
+      refreshToken,
       token: accessToken,
       user: {
         id: user.id || user._id,
@@ -208,13 +226,14 @@ const firebaseLoginHandler = async (req, res, next) => {
       email: email || decodedToken.email || '',
     });
 
-    const accessToken = await issueTokens(user, res);
+    const { accessToken, refreshToken } = await issueTokenPair(user, res);
     const addresses = Array.isArray(user.addresses) ? user.addresses : [];
 
     res.status(200).json({
       success: true,
       message: 'Login successful',
       accessToken,
+      refreshToken,
       token: accessToken,
       user: {
         id: user.id || user._id,
@@ -265,12 +284,13 @@ const adminLoginHandler = async (req, res, next) => {
       return res.status(401).json({ success: false, message: 'Invalid email or password' });
     }
 
-    const accessToken = await issueTokens(user, res);
+    const { accessToken, refreshToken } = await issueTokenPair(user, res);
 
     res.status(200).json({
       success: true,
       message: 'Login successful',
       accessToken,
+      refreshToken,
       user: {
         id: user.id || user._id,
         email: user.email,
@@ -315,16 +335,19 @@ const refreshTokenHandler = async (req, res, next) => {
       return res.status(401).json({ success: false, message: 'Invalid refresh token' });
     }
 
-    const isValid = await bcrypt.compare(token, user.refreshToken);
+    const isValid = await verifyStoredRefreshToken(token, user.refreshToken);
     if (!isValid) {
       return res.status(401).json({ success: false, message: 'Refresh token mismatch' });
     }
 
-    const accessToken = await issueTokens(user, res);
-    res.status(200).json({ success: true, accessToken });
+    const { accessToken, refreshToken } = await issueTokenPair(user, res);
+    res.status(200).json({ success: true, accessToken, refreshToken });
   } catch (error) {
     if (error.name === 'TokenExpiredError') {
       return res.status(401).json({ success: false, message: 'Refresh token expired. Please log in again.' });
+    }
+    if (error.name === 'JsonWebTokenError') {
+      return res.status(401).json({ success: false, message: 'Invalid refresh token. Please log in again.' });
     }
     next(error);
   }

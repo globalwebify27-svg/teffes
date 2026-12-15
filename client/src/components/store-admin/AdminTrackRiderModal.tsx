@@ -25,6 +25,7 @@ export default function AdminTrackRiderModal({ target, onClose }: AdminTrackRide
   const [store, setStore] = useState<any>(null);
   const [trail, setTrail] = useState<MapTrailPoint[]>([]);
   const [stops, setStops] = useState<MapStopPoint[]>([]);
+  const [routePolyline, setRoutePolyline] = useState<string>("");
   const [hasLiveGps, setHasLiveGps] = useState(false);
   const [livePos, setLivePos] = useState<{ lat: number; lng: number; updatedAt?: string } | null>(null);
 
@@ -44,6 +45,7 @@ export default function AdminTrackRiderModal({ target, onClose }: AdminTrackRide
       const res = await api.get<{
         success: boolean;
         hasLiveGps?: boolean;
+        routePolyline?: string;
         rider: any;
         store: any;
         trail: MapTrailPoint[];
@@ -54,8 +56,11 @@ export default function AdminTrackRiderModal({ target, onClose }: AdminTrackRide
         setRider(res.data.rider);
         setStore(res.data.store);
         const serverTrail = Array.isArray(res.data.trail) ? res.data.trail : [];
+        const serverStops = Array.isArray(res.data.stops) ? res.data.stops : [];
         setTrail(serverTrail);
-        setStops(Array.isArray(res.data.stops) ? res.data.stops : []);
+        setStops(serverStops);
+        const activeStopPoly = serverStops.find((s: any) => s.status === "Out for Delivery" && s.routePolyline)?.routePolyline;
+        setRoutePolyline(res.data.routePolyline || activeStopPoly || "");
         const gpsLive = Boolean(
           res.data.hasLiveGps ?? (res.data.rider?.lastLocation?.lat && res.data.rider?.lastLocation?.lng)
         );
@@ -117,6 +122,9 @@ export default function AdminTrackRiderModal({ target, onClose }: AdminTrackRide
       const ts = data.timestamp || new Date().toISOString();
       setHasLiveGps(true);
       setLivePos({ lat, lng, updatedAt: ts });
+      if (typeof data.polyline === "string" && data.polyline.length > 0) {
+        setRoutePolyline(data.polyline);
+      }
       setTrail((prev) => {
         const last = prev[prev.length - 1];
         if (last && Math.abs(last.lat - lat) < 0.0001 && Math.abs(last.lng - lng) < 0.0001 && data.event === "ping") {
@@ -380,6 +388,7 @@ export default function AdminTrackRiderModal({ target, onClose }: AdminTrackRide
                   showRiderMarker={hasLiveGps}
                   trail={trail}
                   stops={stops}
+                  routePolyline={routePolyline}
                   orderStatus={rider?.riderStatus || "Live"}
                   className="h-80 w-full rounded-xl overflow-hidden"
                 />
@@ -406,6 +415,9 @@ export default function AdminTrackRiderModal({ target, onClose }: AdminTrackRide
                   </span>
                   <span style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}>
                     <span style={{ width: "14px", height: "3px", background: "#2563eb" }} /> Path Traveled
+                  </span>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}>
+                    <span style={{ width: "14px", height: "3px", background: "#941717" }} /> Road Route
                   </span>
                   <span style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}>
                     <span style={{ width: "10px", height: "10px", borderRadius: "99px", background: "#059669" }} /> Delivered Doorstep

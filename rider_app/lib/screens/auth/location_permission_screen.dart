@@ -114,7 +114,7 @@ class _LocationPermissionScreenState extends State<LocationPermissionScreen> wit
               ),
               const SizedBox(height: 12),
               const Text(
-                'To accept meat deliveries and allow customers to track your arrival, TeFFe Rider needs background GPS location enabled while you are Online.',
+                'To accept meat deliveries and allow customers to track your arrival, TeFFe Rider needs "Allow all the time" GPS and Unrestricted Battery enabled while you are Online.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 14,

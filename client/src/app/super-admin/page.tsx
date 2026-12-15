@@ -37,6 +37,7 @@ import ProductFilterBar, {
   StockFilterValue,
 } from "@/components/admin/ProductFilterBar";
 import TierConfigModal from "@/components/super-admin/TierConfigModal";
+import AdminTrackRiderModal, { TrackRiderTarget } from "@/components/store-admin/AdminTrackRiderModal";
 import {
   DEFAULT_LOYALTY_TIERS,
   formatTierSpendRangeLabel,
@@ -3658,6 +3659,7 @@ function OrdersTab() {
   const [areaFilter, setAreaFilter] = useState("All");
   const [dateFilter, setDateFilter] = useState("");
   const [page, setPage] = useState(1);
+  const [trackTarget, setTrackTarget] = useState<TrackRiderTarget | null>(null);
   const pageSize = 50;
 
   useEffect(() => {
@@ -3984,6 +3986,38 @@ function OrdersTab() {
                     </td>
                     <td style={{ padding: "14px 16px" }}>
                       <Badge label={o.status} color={o.status === "Delivered" ? "#059669" : o.status === "Pending" ? "#941717" : o.status === "Cancelled" ? "#dc2626" : "#d97706"} />
+                      {o.rider?.name && ["Ready", "Out for Delivery"].includes(o.status) && (
+                        <div style={{ marginTop: "6px" }}>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setTrackTarget({
+                                riderId: o.rider.riderId || o.rider.id,
+                                riderName: o.rider.name,
+                                riderPhone: o.rider.phone,
+                                orderId: o.orderId || o.id,
+                                storeId: o.storeId,
+                              })
+                            }
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: "4px",
+                              background: "#0284c7",
+                              color: "#fff",
+                              border: "none",
+                              borderRadius: "6px",
+                              padding: "3px 8px",
+                              fontSize: "0.72rem",
+                              fontWeight: 700,
+                              cursor: "pointer",
+                            }}
+                          >
+                            <span className="material-symbols-outlined text-[13px]">location_on</span>
+                            <span>Track Rider</span>
+                          </button>
+                        </div>
+                      )}
                       {(o.status === "Cancelled" || o.status === "Rejected") && o.cancellationReason && (
                         <div style={{ fontSize: "0.72rem", color: "#b91c1c", background: "#fef2f2", border: "1px solid #fecaca", borderRadius: "4px", padding: "2px 6px", marginTop: "4px", fontWeight: 600, maxWidth: "200px", lineHeight: 1.3 }}>
                           <strong>Reason:</strong> {o.cancellationReason}
@@ -4005,6 +4039,13 @@ function OrdersTab() {
         onPageChange={setPage}
         itemLabel="orders"
       />
+
+      {trackTarget && (
+        <AdminTrackRiderModal
+          target={trackTarget}
+          onClose={() => setTrackTarget(null)}
+        />
+      )}
     </div>
   );
 }
@@ -4038,6 +4079,7 @@ function RidersTab() {
   });
   const [submittingEdit, setSubmittingEdit] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [trackTarget, setTrackTarget] = useState<TrackRiderTarget | null>(null);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
@@ -4316,6 +4358,34 @@ function RidersTab() {
                     </td>
                     <td style={{ padding: "14px 16px", whiteSpace: "nowrap" }}>
                       <div className="rider-action-group" style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setTrackTarget({
+                              riderId: r.id || r._id,
+                              riderName: r.name,
+                              riderPhone: r.phone,
+                              storeId: r.storeId,
+                            })
+                          }
+                          title="Track Live GPS & Deliveries"
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "4px",
+                            background: "#0284c7",
+                            color: "#fff",
+                            border: "none",
+                            borderRadius: "7px",
+                            padding: "5px 10px",
+                            fontSize: "0.75rem",
+                            fontWeight: 700,
+                            cursor: "pointer",
+                          }}
+                        >
+                          <span className="material-symbols-outlined text-[14px]">location_on</span>
+                          <span>Track</span>
+                        </button>
                         <AdminEditButton
                           onClick={() => handleStartEdit(r)}
                           title="Edit Rider"
@@ -4624,6 +4694,13 @@ function RidersTab() {
             </div>
           </div>
         </div>
+      )}
+
+      {trackTarget && (
+        <AdminTrackRiderModal
+          target={trackTarget}
+          onClose={() => setTrackTarget(null)}
+        />
       )}
     </div>
   );

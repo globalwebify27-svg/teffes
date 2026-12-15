@@ -7,6 +7,8 @@ import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_dimensions.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../models/rider_order_model.dart';
+import '../../providers/rider_auth_provider.dart';
+import '../../providers/rider_location_provider.dart';
 import '../../providers/rider_orders_provider.dart';
 import '../main_shell_screen.dart';
 
@@ -267,6 +269,8 @@ class _DoorstepDeliveryScreenState extends State<DoorstepDeliveryScreen> {
     if (!mounted) return;
 
     if (success) {
+      final dutyOnline = context.read<RiderAuthProvider>().isDutyOnline;
+      context.read<RiderLocationProvider>().startTelemetryBroadcast(null, dutyOnline: dutyOnline);
       _showSuccessDialog();
     } else {
       ScaffoldMessenger.of(context).showSnackBar(

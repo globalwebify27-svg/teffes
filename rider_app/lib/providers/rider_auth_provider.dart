@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../core/constants/api_endpoints.dart';
 import '../core/network/api_client.dart';
 import '../core/services/rider_fcm_service.dart';
+import '../core/services/rider_foreground_location_service.dart';
 import '../models/rider_user_model.dart';
 
 class RiderAuthProvider with ChangeNotifier {
@@ -41,6 +42,13 @@ class RiderAuthProvider with ChangeNotifier {
           _rider = RiderUserModel.fromJson(res.data['rider']);
           await RiderFcmService.instance.syncUserSession();
         }
+      } on DioException catch (e) {
+        if (e.response?.statusCode == 401) {
+          await prefs.remove('rider_token');
+          await prefs.remove('rider_refresh_token');
+          _rider = null;
+        }
+        debugPrint('Auto-auth check failed: $e');
       } catch (e) {
         debugPrint('Auto-auth check failed: $e');
       }
@@ -62,9 +70,13 @@ class RiderAuthProvider with ChangeNotifier {
 
       if (res.data['success'] == true) {
         final token = res.data['accessToken'];
+        final refresh = res.data['refreshToken'];
         final prefs = await SharedPreferences.getInstance();
         if (token != null) {
           await prefs.setString('rider_token', token);
+        }
+        if (refresh != null) {
+          await prefs.setString('rider_refresh_token', refresh.toString());
         }
 
         // Fetch rider dashboard to populate profile
@@ -123,6 +135,9 @@ class RiderAuthProvider with ChangeNotifier {
           isOnline: newOnline,
           riderStatus: newOnline ? 'Available' : 'Offline',
         );
+        if (!newOnline) {
+          RiderForegroundLocationService.stop();
+        }
         notifyListeners();
       }
     } catch (e) {
@@ -131,14 +146,19 @@ class RiderAuthProvider with ChangeNotifier {
         isOnline: newOnline,
         riderStatus: newOnline ? 'Available' : 'Offline',
       );
+      if (!newOnline) {
+        RiderForegroundLocationService.stop();
+      }
       notifyListeners();
     }
   }
 
   Future<void> logout() async {
+    await RiderForegroundLocationService.stop();
     await RiderFcmService.instance.unregisterOnLogout();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('rider_token');
+    await prefs.remove('rider_refresh_token');
     _rider = null;
     notifyListeners();
   }

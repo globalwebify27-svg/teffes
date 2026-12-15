@@ -271,7 +271,61 @@ class _RiderDashboardScreenState extends State<RiderDashboardScreen> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 16),
+
+                // Background / Screen-Off GPS Readiness Banner
+                Consumer<RiderLocationProvider>(
+                  builder: (_, loc, __) {
+                    if (!isOnline || (loc.hasBackgroundPermission && loc.isIgnoringBatteryOpt)) {
+                      return const SizedBox.shrink();
+                    }
+                    final needsBgLoc = !loc.hasBackgroundPermission;
+                    final needsBattery = !loc.isIgnoringBatteryOpt;
+                    final msg = needsBgLoc && needsBattery
+                        ? 'Set Location to "Allow all the time" & Battery to "Unrestricted" so live tracking stays active when screen turns off.'
+                        : needsBgLoc
+                        ? 'Set Location permission to "Allow all the time" so tracking continues when screen turns off.'
+                        : 'Set Battery usage to "Unrestricted" so Android does not pause GPS when screen locks.';
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 14),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFFBEB),
+                        borderRadius: AppDimensions.roundedLg,
+                        border: Border.all(color: const Color(0xFFFDE68A)),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.gps_not_fixed_rounded, color: Color(0xFFB45309), size: 22),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              msg,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF92400E),
+                                height: 1.35,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          TextButton(
+                            onPressed: () => loc.fixBackgroundTrackingPermissions(),
+                            style: TextButton.styleFrom(
+                              backgroundColor: const Color(0xFFD97706),
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              minimumSize: Size.zero,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                            ),
+                            child: const Text('Fix Now', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
 
                 // Duty Toggle Card
                 Container(

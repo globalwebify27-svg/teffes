@@ -6,6 +6,7 @@ import { getSocket } from "@/lib/socket";
 import { formatOrderDeliverySlotDisplay } from "@/lib/deliverySlotDisplay";
 import DateFilterDropdown from "@/components/store-admin/DateFilterDropdown";
 import Pagination from "@/components/common/Pagination";
+import AdminTrackRiderModal, { TrackRiderTarget } from "@/components/store-admin/AdminTrackRiderModal";
 import {
   AdminKPICard,
   AdminSectionTitle,
@@ -66,6 +67,7 @@ export default function DashboardOrdersOverview({
     cached?.range === "all" ? cached.latestOrders : []
   );
   const [loading, setLoading] = useState(!cached || cached.range !== "all");
+  const [trackTarget, setTrackTarget] = useState<TrackRiderTarget | null>(null);
   const isMountedRef = useRef(true);
 
   useEffect(() => {
@@ -463,6 +465,37 @@ export default function DashboardOrdersOverview({
               </div>
               <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                  {o.rider?.name && ["Ready", "Out for Delivery"].includes(o.status) && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setTrackTarget({
+                          riderId: o.rider.riderId || o.rider.id,
+                          riderName: o.rider.name,
+                          riderPhone: o.rider.phone,
+                          orderId: o.orderId || o.id,
+                          storeId: o.storeId,
+                        });
+                      }}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "4px",
+                        background: "#0284c7",
+                        color: "#fff",
+                        border: "none",
+                        borderRadius: "6px",
+                        padding: "3px 8px",
+                        fontSize: "0.72rem",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <span className="material-symbols-outlined text-[13px]">location_on</span>
+                      <span>Track Rider</span>
+                    </button>
+                  )}
                   <AdminStatusBadge
                     label={o.status}
                     color={
@@ -525,6 +558,13 @@ export default function DashboardOrdersOverview({
             itemLabel="orders"
           />
         </div>
+      )}
+
+      {trackTarget && (
+        <AdminTrackRiderModal
+          target={trackTarget}
+          onClose={() => setTrackTarget(null)}
+        />
       )}
     </div>
   );

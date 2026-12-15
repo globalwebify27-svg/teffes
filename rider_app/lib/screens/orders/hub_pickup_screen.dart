@@ -4,6 +4,7 @@ import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_dimensions.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../models/rider_order_model.dart';
+import '../../providers/rider_location_provider.dart';
 import '../../providers/rider_orders_provider.dart';
 import 'delivery_navigation_screen.dart';
 
@@ -40,6 +41,7 @@ class _HubPickupScreenState extends State<HubPickupScreen> {
       );
 
       final updatedOrder = ordersProvider.activeOrder ?? widget.order;
+      context.read<RiderLocationProvider>().startTelemetryBroadcast(updatedOrder.orderId, dutyOnline: true);
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
           builder: (_) => DeliveryNavigationScreen(order: updatedOrder),

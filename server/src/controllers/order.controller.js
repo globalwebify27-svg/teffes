@@ -49,6 +49,7 @@ const {
   shiftYmd,
 } = require('../utils/etaCalculator');
 const { getPaymentSettings } = require('../services/firestore/siteSettings.firestore.service');
+const { getRoadDistanceAndDuration } = require('../services/googleMapsService');
 
 const generateOrderId = () => {
   return 'TEF-' + Date.now().toString().slice(-6) + Math.floor(Math.random() * 1000).toString().padStart(3, '0');
@@ -867,6 +868,31 @@ const getOrderById = async (req, res, next) => {
     await ensureOrderDeliveryOtp(order);
     const orderObj = sanitizeOrderDates(order);
     orderObj.etaDetails = getEtaDetails(orderObj);
+
+    if (orderObj.status === 'Out for Delivery' && !orderObj.routePolyline) {
+      const custLat = Number(orderObj.customer?.lat ?? orderObj.deliveryAddress?.lat);
+      const custLng = Number(orderObj.customer?.lng ?? orderObj.deliveryAddress?.lng);
+      const riderLat = Number(orderObj.rider?.lat) || 23.371071;
+      const riderLng = Number(orderObj.rider?.lng) || 85.3124648;
+      if (Number.isFinite(custLat) && Number.isFinite(custLng) && custLat !== 0 && custLng !== 0) {
+        const routeInfo = await getRoadDistanceAndDuration(
+          { lat: riderLat, lng: riderLng },
+          { lat: custLat, lng: custLng },
+          { orderId: orderObj.orderId || orderId }
+        ).catch(() => null);
+        if (routeInfo?.polyline) {
+          orderObj.routePolyline = routeInfo.polyline;
+        }
+      }
+    }
+
+    if (orderObj.rider?.riderId && ['Ready', 'Out for Delivery'].includes(orderObj.status)) {
+      const riderDoc = await getDoc('users', String(orderObj.rider.riderId)).catch(() => null);
+      if (riderDoc && Array.isArray(riderDoc.locationHistory)) {
+        const pubId = String(orderObj.orderId || orderId);
+        orderObj.riderTrail = riderDoc.locationHistory.filter((pt) => !pt.orderId || String(pt.orderId) === pubId);
+      }
+    }
 
     res.status(200).json({
       success: true,

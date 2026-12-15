@@ -35,9 +35,47 @@ interface GoogleLiveMapProps {
   orderStatus?: string;
   trail?: MapTrailPoint[];
   stops?: MapStopPoint[];
+  routePolyline?: string;
   hideSingleCustomerPin?: boolean;
   showRiderMarker?: boolean;
   className?: string;
+}
+
+/**
+ * Decodes a Google Encoded Polyline string into LatLng literal pairs.
+ */
+function decodeEncodedPolyline(encoded: string): Array<{ lat: number; lng: number }> {
+  if (!encoded || typeof encoded !== "string") return [];
+  const points: Array<{ lat: number; lng: number }> = [];
+  let index = 0;
+  const len = encoded.length;
+  let lat = 0;
+  let lng = 0;
+  while (index < len) {
+    let b: number;
+    let shift = 0;
+    let result = 0;
+    do {
+      b = encoded.charCodeAt(index++) - 63;
+      result |= (b & 0x1f) << shift;
+      shift += 5;
+    } while (b >= 0x20 && index < len);
+    lat += (result & 1) !== 0 ? ~(result >> 1) : result >> 1;
+
+    shift = 0;
+    result = 0;
+    if (index < len) {
+      do {
+        b = encoded.charCodeAt(index++) - 63;
+        result |= (b & 0x1f) << shift;
+        shift += 5;
+      } while (b >= 0x20 && index < len);
+    }
+    lng += (result & 1) !== 0 ? ~(result >> 1) : result >> 1;
+
+    points.push({ lat: lat / 1e5, lng: lng / 1e5 });
+  }
+  return points;
 }
 
 let isGoogleMapsOptionsConfigured = false;
@@ -55,6 +93,7 @@ export default function GoogleLiveMap({
   orderStatus = "Out for Delivery",
   trail,
   stops,
+  routePolyline = "",
   hideSingleCustomerPin = false,
   showRiderMarker = true,
   className = "h-52 w-full rounded-2xl overflow-hidden",
@@ -62,6 +101,7 @@ export default function GoogleLiveMap({
   const mapRef = useRef<HTMLDivElement>(null);
   const [isGoogleMapLoaded, setIsGoogleMapLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  const [clientRoadPath, setClientRoadPath] = useState<Array<{ lat: number; lng: number }>>([]);
 
   const googleMapInstance = useRef<any>(null);
   const riderMarkerInstance = useRef<any>(null);
@@ -69,8 +109,15 @@ export default function GoogleLiveMap({
   const trailPolylineInstance = useRef<any>(null);
   const stopMarkersRef = useRef<any[]>([]);
   const markerAnimRef = useRef<number | null>(null);
-  const latestCoordsRef = useRef({ riderLat, riderLng, trail, stops });
-  latestCoordsRef.current = { riderLat, riderLng, trail, stops };
+  const directionsFetchRef = useRef<{
+    lat: number;
+    lng: number;
+    destLat: number;
+    destLng: number;
+    fetchedAt: number;
+  } | null>(null);
+  const latestCoordsRef = useRef({ riderLat, riderLng, trail, stops, routePolyline });
+  latestCoordsRef.current = { riderLat, riderLng, trail, stops, routePolyline };
 
   const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY;
 
@@ -90,6 +137,7 @@ export default function GoogleLiveMap({
 
         await importLibrary("maps");
         await importLibrary("marker");
+        await importLibrary("routes").catch(() => null);
 
         if (!isMounted) return;
 
@@ -97,6 +145,7 @@ export default function GoogleLiveMap({
         if (!google || !mapRef.current) return;
 
         const cur = latestCoordsRef.current;
+        const decodedInitialRoad = cur.routePolyline ? decodeEncodedPolyline(cur.routePolyline) : [];
         const bounds = new google.maps.LatLngBounds();
         const storePos = { lat: storeLat, lng: storeLng };
         const riderPos = { lat: cur.riderLat, lng: cur.riderLng };
@@ -113,6 +162,7 @@ export default function GoogleLiveMap({
         (cur.trail || []).forEach((t) => {
           if (t.lat && t.lng) bounds.extend({ lat: Number(t.lat), lng: Number(t.lng) });
         });
+        decodedInitialRoad.forEach((pt) => bounds.extend(pt));
 
         const map = new google.maps.Map(mapRef.current, {
           center: riderPos,
@@ -201,14 +251,18 @@ export default function GoogleLiveMap({
           map,
         });
 
-        // Active Connecting Route Line (Customer view or next active stop)
-        const activeRoutePath = hideSingleCustomerPin ? [] : [storePos, riderPos, custPos];
+        // Active Road Route Line (prefers backend Google Routes polyline; never draws fake straight jump if road path exists)
+        const initialActiveRoad = decodedInitialRoad.length >= 2
+          ? decodedInitialRoad
+          : hideSingleCustomerPin
+          ? []
+          : [riderPos, custPos];
         routePolylineInstance.current = new google.maps.Polyline({
-          path: activeRoutePath,
+          path: initialActiveRoad,
           geodesic: true,
           strokeColor: "#941717",
-          strokeOpacity: 0.75,
-          strokeWeight: 3.5,
+          strokeOpacity: 0.85,
+          strokeWeight: 4,
           map,
         });
 
@@ -277,16 +331,75 @@ export default function GoogleLiveMap({
       }
     }
 
+    // Client-side Google Directions fallback whenever backend encoded road polyline isn't supplied yet
+    const nextStop = hideSingleCustomerPin
+      ? (stops || []).find((s) => s.status === "Out for Delivery" && s.lat && s.lng)
+      : null;
+    const targetDest = !hideSingleCustomerPin
+      ? { lat: customerLat, lng: customerLng }
+      : nextStop
+      ? { lat: Number(nextStop.lat), lng: Number(nextStop.lng) }
+      : null;
+    const originPos = showRiderMarker ? newPos : storePos;
+
+    const decodedServerRoad = routePolyline ? decodeEncodedPolyline(routePolyline) : [];
+
+    if (
+      decodedServerRoad.length < 2 &&
+      targetDest &&
+      targetDest.lat !== 0 &&
+      targetDest.lng !== 0 &&
+      google.maps.DirectionsService
+    ) {
+      const prev = directionsFetchRef.current;
+      const now = Date.now();
+      const movedLatM = prev ? Math.abs(prev.lat - originPos.lat) * 111000 : Infinity;
+      const movedLngM = prev ? Math.abs(prev.lng - originPos.lng) * 111000 : Infinity;
+      const movedM = Math.sqrt(movedLatM * movedLatM + movedLngM * movedLngM);
+      const destChanged =
+        !prev ||
+        Math.abs(prev.destLat - targetDest.lat) > 0.0002 ||
+        Math.abs(prev.destLng - targetDest.lng) > 0.0002;
+
+      if (!prev || destChanged || (now - prev.fetchedAt > 45000 && movedM > 80) || movedM > 150) {
+        directionsFetchRef.current = {
+          lat: originPos.lat,
+          lng: originPos.lng,
+          destLat: targetDest.lat,
+          destLng: targetDest.lng,
+          fetchedAt: now,
+        };
+        const dirService = new google.maps.DirectionsService();
+        dirService.route(
+          {
+            origin: originPos,
+            destination: targetDest,
+            travelMode: google.maps.TravelMode.DRIVING,
+          },
+          (result: any, status: string) => {
+            if (status === "OK" && result?.routes?.[0]?.overview_path) {
+              const pts = result.routes[0].overview_path.map((p: any) => ({
+                lat: p.lat(),
+                lng: p.lng(),
+              }));
+              if (pts.length >= 2) {
+                setClientRoadPath(pts);
+              }
+            }
+          }
+        );
+      }
+    }
+
     if (routePolylineInstance.current) {
-      if (!hideSingleCustomerPin) {
-        routePolylineInstance.current.setPath([storePos, newPos, { lat: customerLat, lng: customerLng }]);
-      } else if (showRiderMarker) {
-        const nextStop = (stops || []).find(
-          (s) => s.status === "Out for Delivery" && s.lat && s.lng
-        );
-        routePolylineInstance.current.setPath(
-          nextStop ? [newPos, { lat: Number(nextStop.lat), lng: Number(nextStop.lng) }] : []
-        );
+      if (decodedServerRoad.length >= 2) {
+        routePolylineInstance.current.setPath(decodedServerRoad);
+      } else if (clientRoadPath.length >= 2) {
+        routePolylineInstance.current.setPath(clientRoadPath);
+      } else if (!hideSingleCustomerPin) {
+        routePolylineInstance.current.setPath([originPos, { lat: customerLat, lng: customerLng }]);
+      } else if (showRiderMarker && nextStop) {
+        routePolylineInstance.current.setPath([newPos, { lat: Number(nextStop.lat), lng: Number(nextStop.lng) }]);
       } else {
         routePolylineInstance.current.setPath([]);
       }
@@ -339,7 +452,7 @@ export default function GoogleLiveMap({
         stopMarkersRef.current.push(marker);
       });
     }
-  }, [riderLat, riderLng, trail, stops, isGoogleMapLoaded, storeLat, storeLng, customerLat, customerLng, hideSingleCustomerPin, showRiderMarker]);
+  }, [riderLat, riderLng, trail, stops, routePolyline, clientRoadPath, isGoogleMapLoaded, storeLat, storeLng, customerLat, customerLng, hideSingleCustomerPin, showRiderMarker]);
 
   // If Google Maps loaded successfully, render the map container
   if (apiKey && !loadError) {

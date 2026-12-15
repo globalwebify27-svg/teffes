@@ -664,13 +664,19 @@ const confirmPickup = async (req, res, next) => {
     if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
 
     const randomOtp = order.deliveryOtp || Math.floor(1000 + Math.random() * 9000).toString();
-    const riderLat = order.rider?.lat || 23.3441;
-    const riderLng = order.rider?.lng || 85.3096;
-    const custLat = order.customer?.lat || 23.3512;
-    const custLng = order.customer?.lng || 85.3154;
+    const riderLat = Number(order.rider?.lat) || 23.371071;
+    const riderLng = Number(order.rider?.lng) || 85.3124648;
+    const custLat = Number(order.customer?.lat ?? order.deliveryAddress?.lat) || 23.3512;
+    const custLng = Number(order.customer?.lng ?? order.deliveryAddress?.lng) || 85.3154;
 
-    const roadDistKm = calculateRoadDistanceKm(riderLat, riderLng, custLat, custLng);
-    const transitMins = calculateTransitMinutes(roadDistKm);
+    const pickupRouteInfo = await getRoadDistanceAndDuration(
+      { lat: riderLat, lng: riderLng },
+      { lat: custLat, lng: custLng },
+      { orderId: order.orderId || id, forceRefresh: true }
+    ).catch(() => null);
+
+    const roadDistKm = pickupRouteInfo?.distanceKm ?? calculateRoadDistanceKm(riderLat, riderLng, custLat, custLng);
+    const transitMins = pickupRouteInfo?.durationMinutes ?? calculateTransitMinutes(roadDistKm);
 
     const updatePayload = {
       status: 'Out for Delivery',
@@ -678,6 +684,7 @@ const confirmPickup = async (req, res, next) => {
       deliveryOtp: randomOtp,
       remainingTransitMinutes: transitMins,
       etaStage: roadDistKm <= 0.8 || transitMins <= 5 ? 'NEAR_DOORSTEP' : 'IN_TRANSIT',
+      ...(pickupRouteInfo?.polyline ? { routePolyline: pickupRouteInfo.polyline } : {}),
       updatedAt: new Date().toISOString(),
     };
 
@@ -747,11 +754,22 @@ const updateLocation = async (req, res, next) => {
     let routeInfo = null;
     let remainingMins = null;
 
-    if (orderId) {
-      order = await getOrderByIdFS(orderId);
+    let resolvedOrderId = orderId ? String(orderId).trim() : '';
+    if (!resolvedOrderId && riderId) {
+      const preRider = await getRiderDoc(riderId).catch(() => null);
+      if (preRider?.lastLocation?.activeOrderId) {
+        resolvedOrderId = String(preRider.lastLocation.activeOrderId).trim();
+      }
+    }
+
+    if (resolvedOrderId) {
+      order = await getOrderByIdFS(resolvedOrderId);
+      if (order && !orderId && order.status !== 'Out for Delivery') {
+        order = null; // Fallback activeOrderId only applies while Out for Delivery
+      }
       if (order) {
-        const orderDocId = order.id || order._id || orderId;
-        const publicOrderId = order.orderId || orderId;
+        const orderDocId = order.id || order._id || resolvedOrderId;
+        const publicOrderId = order.orderId || resolvedOrderId;
         const updatePayload = {
           'rider.lat': parsedLat,
           'rider.lng': parsedLng,
@@ -771,6 +789,9 @@ const updateLocation = async (req, res, next) => {
           updatePayload.remainingTransitMinutes = routeInfo.durationMinutes;
           updatePayload.etaStage =
             routeInfo.distanceKm <= 0.8 || routeInfo.durationMinutes <= 5 ? 'NEAR_DOORSTEP' : 'IN_TRANSIT';
+          if (routeInfo.polyline) {
+            updatePayload.routePolyline = routeInfo.polyline;
+          }
         }
 
         await updateDoc('orders', orderDocId, updatePayload);
@@ -789,7 +810,7 @@ const updateLocation = async (req, res, next) => {
             eta: `${updatePayload.remainingTransitMinutes || order.remainingTransitMinutes || 12} mins`,
             etaMinutes: updatePayload.remainingTransitMinutes ?? order.remainingTransitMinutes ?? null,
             roadDistanceKm: routeInfo?.distanceKm ?? null,
-            polyline: routeInfo?.polyline || '',
+            polyline: routeInfo?.polyline || order.routePolyline || '',
             timestamp: nowIso,
           };
           const rooms = new Set([`order:${publicOrderId}`]);
@@ -808,7 +829,7 @@ const updateLocation = async (req, res, next) => {
       const trailRes = await recordRiderTrailPoint(effectiveRiderId, {
         lat: parsedLat,
         lng: parsedLng,
-        orderId: order?.orderId || orderId || null,
+        orderId: order?.orderId || resolvedOrderId || null,
         event: 'ping',
       }).catch(() => null);
       riderDoc = trailRes?.rider || null;
@@ -821,13 +842,14 @@ const updateLocation = async (req, res, next) => {
       riderId: effectiveRiderId ? String(effectiveRiderId) : null,
       riderName: riderDoc?.name || order?.rider?.name || 'Delivery Rider',
       storeId,
-      orderId: order?.orderId || orderId || null,
+      orderId: order?.orderId || resolvedOrderId || null,
       lat: parsedLat,
       lng: parsedLng,
       latitude: parsedLat,
       longitude: parsedLng,
       etaMinutes: remainingMins,
       roadDistanceKm: routeInfo?.distanceKm ?? null,
+      polyline: routeInfo?.polyline || order?.routePolyline || '',
       event: 'ping',
       timestamp: nowIso,
     });
@@ -888,15 +910,17 @@ const completeDelivery = async (req, res, next) => {
     const orderAmount = Number(order.amount != null ? order.amount : order.totalAmount) || 0;
     let excessCash = 0;
 
-    const isDoorstepQr = req.body.paymentMode === 'qr' ||
-      (order.paymentMethod && order.paymentMethod.toLowerCase().includes('qr')) ||
-      (order.paymentStatus === 'Paid' && (!received || Number(received) === 0));
+    const isQrMethod = Boolean(order.paymentMethod && order.paymentMethod.toLowerCase().includes('qr'));
+    const isDoorstepQr = req.body.paymentMode === 'qr' || isQrMethod;
 
     if (isDoorstepQr) {
       updatePayload.cashCollected = 0;
-      updatePayload.paymentMethod = order.paymentMethod && order.paymentMethod.toLowerCase().includes('qr')
+      updatePayload.paymentMethod = isQrMethod
         ? order.paymentMethod
         : 'UPI QR (Doorstep)';
+      updatePayload.paymentStatus = 'Paid';
+    } else if (order.paymentStatus === 'Paid' && (!received || Number(received) === 0)) {
+      updatePayload.cashCollected = 0;
       updatePayload.paymentStatus = 'Paid';
     } else if (received != null) {
       const numCashReceived = Number(received);

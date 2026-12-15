@@ -65,6 +65,7 @@ const {
 const notificationService = require('../services/notificationService');
 const whatsappService = require('../services/whatsappService');
 const { emitOrderStatusUpdate, emitInventoryUpdate, emitOrderCreated } = require('../socket');
+const { getRoadDistanceAndDuration } = require('../services/googleMapsService');
 const {
   getTodayISTDateString,
   formatShortISTDate,
@@ -2017,6 +2018,7 @@ const getRiderTracking = async (req, res, next) => {
         updatedAt: o.updatedAt || null,
         amount: o.amount ?? o.totalAmount ?? 0,
         paymentMethod: o.paymentMethod || 'COD',
+        routePolyline: o.routePolyline || '',
       };
     });
 
@@ -2038,9 +2040,26 @@ const getRiderTracking = async (req, res, next) => {
         }
       : null;
 
+    const activeStop = stops.find((s) => s.status === 'Out for Delivery' && s.lat && s.lng) || null;
+    let routePolyline = activeStop?.routePolyline || '';
+    if (activeStop && !routePolyline) {
+      const originLat = Number(lastLocation?.lat) || storeLat;
+      const originLng = Number(lastLocation?.lng) || storeLng;
+      const routeInfo = await getRoadDistanceAndDuration(
+        { lat: originLat, lng: originLng },
+        { lat: Number(activeStop.lat), lng: Number(activeStop.lng) },
+        { orderId: activeStop.orderId }
+      ).catch(() => null);
+      if (routeInfo?.polyline) {
+        routePolyline = routeInfo.polyline;
+        activeStop.routePolyline = routeInfo.polyline;
+      }
+    }
+
     res.status(200).json({
       success: true,
       hasLiveGps,
+      routePolyline,
       rider: rider
         ? {
             id: rId,

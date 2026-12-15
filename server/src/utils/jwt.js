@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 
 /**
@@ -6,8 +7,12 @@ const jwt = require('jsonwebtoken');
  */
 const signAccessToken = (payload) => {
   const secret = process.env.JWT_ACCESS_SECRET || process.env.JWT_SECRET || 'teffes-default-access-secret-2026';
+  const expiresIn =
+    payload?.role === 'rider'
+      ? (process.env.JWT_RIDER_ACCESS_EXPIRES || '12h')
+      : (process.env.JWT_ACCESS_EXPIRES || '15m');
   return jwt.sign(payload, secret, {
-    expiresIn: process.env.JWT_ACCESS_EXPIRES || '15m',
+    expiresIn,
     issuer: 'teffes-api',
     audience: 'teffes-client',
   });
@@ -23,6 +28,7 @@ const signRefreshToken = (payload) => {
     expiresIn: process.env.JWT_REFRESH_EXPIRES || '7d',
     issuer: 'teffes-api',
     audience: 'teffes-client',
+    jwtid: crypto.randomUUID(),
   });
 };
 
@@ -43,7 +49,8 @@ const verifyAccessToken = (token) => {
  * @returns Decoded payload or throws
  */
 const verifyRefreshToken = (token) => {
-  return jwt.verify(token, process.env.JWT_REFRESH_SECRET, {
+  const secret = process.env.JWT_REFRESH_SECRET || process.env.JWT_SECRET || 'teffes-default-refresh-secret-2026';
+  return jwt.verify(token, secret, {
     issuer: 'teffes-api',
     audience: 'teffes-client',
   });

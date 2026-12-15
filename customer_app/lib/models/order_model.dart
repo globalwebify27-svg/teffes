@@ -75,6 +75,7 @@ class OrderModel {
   final bool isModified;
   final String? modificationReason;
   final double? additionalAmountDue;
+  final String? routePolyline;
 
   bool get isStoreDirect =>
       createdByType == 'self_store_admin' || orderSource == 'store_direct';
@@ -134,6 +135,7 @@ class OrderModel {
     this.isModified = false,
     this.modificationReason,
     this.additionalAmountDue,
+    this.routePolyline,
   });
 
   factory OrderModel.fromJson(Map<String, dynamic> json) {
@@ -210,6 +212,7 @@ class OrderModel {
       isModified: json['isModified'] == true,
       modificationReason: json['modificationReason']?.toString(),
       additionalAmountDue: (json['additionalAmountDue'] as num?)?.toDouble(),
+      routePolyline: json['routePolyline']?.toString() ?? json['polyline']?.toString(),
     );
   }
 }

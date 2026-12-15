@@ -78,10 +78,12 @@ class _NewOrderAlertSheetState extends State<NewOrderAlertSheet> {
     if (!mounted) return;
 
     if (success) {
+      final accepted = ordersProvider.activeOrder ?? widget.order;
+      locProvider.startTelemetryBroadcast(accepted.orderId, dutyOnline: true);
       Navigator.of(context).pop(); // dismiss sheet
       Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (_) => HubPickupScreen(order: ordersProvider.activeOrder ?? widget.order),
+          builder: (_) => HubPickupScreen(order: accepted),
         ),
       );
     } else {
