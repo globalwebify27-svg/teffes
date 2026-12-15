@@ -130,6 +130,64 @@ const invalidateStoreOrdersCache = (storeId = null) => {
 };
 
 /**
+ * Targeted in-place cache patch for live rider GPS updates so cached order lists
+ * stay accurate without triggering full-store or full-platform Firestore re-queries.
+ */
+const updateCachedOrderRiderLocation = (orderDocId, publicOrderId, patch = {}) => {
+  const targetDoc = orderDocId ? String(orderDocId).trim() : '';
+  const targetPub = publicOrderId ? String(publicOrderId).trim() : '';
+  if (!targetDoc && !targetPub) return false;
+
+  const patchList = (list) => {
+    if (!Array.isArray(list) || list.length === 0) return false;
+    let touched = false;
+    for (let i = 0; i < list.length; i++) {
+      const o = list[i];
+      if (!o) continue;
+      const oDoc = String(o.id || o._id || '').trim();
+      const oPub = String(o.orderId || '').trim();
+      if ((targetDoc && oDoc === targetDoc) || (targetPub && oPub === targetPub)) {
+        const nextRider = { ...(o.rider || {}) };
+        if (Number.isFinite(Number(patch.lat)) && Number.isFinite(Number(patch.lng))) {
+          nextRider.lat = Number(patch.lat);
+          nextRider.lng = Number(patch.lng);
+        }
+        if (patch.lastLocationUpdatedAt !== undefined) {
+          nextRider.lastLocationUpdatedAt = patch.lastLocationUpdatedAt;
+        }
+        const nextOrder = { ...o, rider: nextRider };
+        if (patch.remainingTransitMinutes !== undefined && patch.remainingTransitMinutes !== null) {
+          nextOrder.remainingTransitMinutes = patch.remainingTransitMinutes;
+        }
+        if (patch.etaStage !== undefined) {
+          nextOrder.etaStage = patch.etaStage;
+        }
+        if (patch.routePolyline !== undefined) {
+          nextOrder.routePolyline = patch.routePolyline;
+        }
+        if (patch.updatedAt !== undefined) {
+          nextOrder.updatedAt = patch.updatedAt;
+        }
+        list[i] = nextOrder;
+        touched = true;
+      }
+    }
+    return touched;
+  };
+
+  let hit = false;
+  if (allPlatformOrdersCache && Array.isArray(allPlatformOrdersCache.orders)) {
+    hit = patchList(allPlatformOrdersCache.orders) || hit;
+  }
+  for (const cached of storeOrdersCache.values()) {
+    if (cached && Array.isArray(cached.orders)) {
+      hit = patchList(cached.orders) || hit;
+    }
+  }
+  return hit;
+};
+
+/**
  * Retrieve orders for a store with optional status filter.
  */
 const getStoreOrders = async (storeId, status = null, options = {}) => {
@@ -1185,6 +1243,7 @@ module.exports = {
   getUserOrders,
   getStoreOrders,
   invalidateStoreOrdersCache,
+  updateCachedOrderRiderLocation,
   createOrderTransactional,
   updateOrderStatus,
   cancelOrderTransactional,

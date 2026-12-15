@@ -187,6 +187,26 @@ class RiderLocationProvider with ChangeNotifier {
     await verifyLiveLocationAccess();
   }
 
+  LocationSettings _buildUiLocationSettings({
+    bool forceLocationManager = false,
+    Duration? timeLimit,
+  }) {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      return AndroidSettings(
+        accuracy: LocationAccuracy.bestForNavigation,
+        distanceFilter: 8,
+        intervalDuration: const Duration(seconds: 5),
+        forceLocationManager: forceLocationManager,
+        timeLimit: timeLimit,
+      );
+    }
+    return LocationSettings(
+      accuracy: LocationAccuracy.bestForNavigation,
+      distanceFilter: 8,
+      timeLimit: timeLimit,
+    );
+  }
+
   Future<Position?> fetchCurrentPosition() async {
     try {
       final serviceEnabled = await Geolocator.isLocationServiceEnabled();
@@ -197,12 +217,22 @@ class RiderLocationProvider with ChangeNotifier {
         return null;
       }
 
-      final pos = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.bestForNavigation,
-          timeLimit: Duration(seconds: 12),
-        ),
-      );
+      Position pos;
+      try {
+        pos = await Geolocator.getCurrentPosition(
+          locationSettings: _buildUiLocationSettings(
+            forceLocationManager: false,
+            timeLimit: const Duration(seconds: 10),
+          ),
+        );
+      } catch (_) {
+        pos = await Geolocator.getCurrentPosition(
+          locationSettings: _buildUiLocationSettings(
+            forceLocationManager: true,
+            timeLimit: const Duration(seconds: 10),
+          ),
+        );
+      }
       _currentLat = pos.latitude;
       _currentLng = pos.longitude;
       _currentSpeedKmh = (pos.speed.isFinite && pos.speed > 0.3) ? (pos.speed * 3.6) : 0.0;
@@ -212,7 +242,7 @@ class RiderLocationProvider with ChangeNotifier {
       if (!hasRealFix) {
         try {
           final last = await Geolocator.getLastKnownPosition();
-          if (last != null) {
+          if (last != null && RiderGpsQueueHelper.isTimestampFresh(last.timestamp)) {
             _currentLat = last.latitude;
             _currentLng = last.longitude;
             notifyListeners();
@@ -226,14 +256,33 @@ class RiderLocationProvider with ChangeNotifier {
 
   Future<void> _sendLocationPayload(double lat, double lng, String? orderId) async {
     if (lat == 0.0 || lng == 0.0) return;
-    _lastSentAt = DateTime.now();
+    final now = DateTime.now();
     final payload = <String, dynamic>{
       'lat': lat,
       'lng': lng,
+      'recordedAt': now.toUtc().toIso8601String(),
       if (orderId != null && orderId.isNotEmpty) 'orderId': orderId,
     };
-    await _api.post(ApiEndpoints.updateLocation, data: payload);
-    debugPrint('[Rider GPS Broadcast] Lat: $lat, Lng: $lng -> Order #${orderId ?? "IDLE_ONLINE"}');
+
+    try {
+      await _api.post(ApiEndpoints.updateLocation, data: payload);
+      _lastSentAt = now;
+      debugPrint('[Rider GPS Broadcast] Lat: $lat, Lng: $lng -> Order #${orderId ?? "IDLE_ONLINE"}');
+    } catch (e) {
+      // If native foreground service is not running (e.g. non-Android or startup window),
+      // persist to the shared offline queue so the next flush uploads in order.
+      var fgRunning = false;
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+        try {
+          fgRunning = await FlutterForegroundTask.isRunningService;
+        } catch (_) {}
+      }
+      if (!fgRunning) {
+        final prefs = await SharedPreferences.getInstance();
+        await RiderGpsQueueHelper.enqueue(prefs, payload);
+      }
+      rethrow;
+    }
   }
 
   void startTelemetryBroadcast(String? activeOrderId, {bool dutyOnline = true}) {
@@ -245,6 +294,9 @@ class RiderLocationProvider with ChangeNotifier {
     final normalizedOrderId = (activeOrderId != null && activeOrderId.trim().isNotEmpty) ? activeOrderId.trim() : null;
     final orderChanged = _activeBroadcastOrderId != normalizedOrderId;
     _activeBroadcastOrderId = normalizedOrderId;
+    if (orderChanged) {
+      _lastSentAt = null;
+    }
 
     // Always keep native Android ForegroundService synchronized (runs in isolated background service even when screen is off)
     RiderForegroundLocationService.syncService(
@@ -270,10 +322,7 @@ class RiderLocationProvider with ChangeNotifier {
     // 2. UI-isolate foreground stream for live speed/distance HUD while screen is active
     try {
       _positionSubscription = Geolocator.getPositionStream(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.bestForNavigation,
-          distanceFilter: 8,
-        ),
+        locationSettings: _buildUiLocationSettings(forceLocationManager: false),
       ).listen(
         (Position pos) async {
           _currentLat = pos.latitude;

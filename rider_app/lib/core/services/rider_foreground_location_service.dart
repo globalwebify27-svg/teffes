@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
@@ -8,7 +9,111 @@ import '../constants/api_endpoints.dart';
 
 const String _kActiveBroadcastOrderKey = 'active_broadcast_order_id';
 const String _kRiderTokenKey = 'rider_token';
+const String _kOfflineGpsQueueKey = 'offline_gps_queue';
 const int _kForegroundServiceId = 4041;
+const int _kMaxOfflineQueueSize = 50;
+const int _kMaxLastKnownAgeSeconds = 45;
+
+/// Pure helper functions for offline GPS queuing and freshness validation.
+class RiderGpsQueueHelper {
+  static bool isTimestampFresh(
+    DateTime fixTimestamp, {
+    DateTime? now,
+    int maxAgeSeconds = _kMaxLastKnownAgeSeconds,
+  }) {
+    final current = (now ?? DateTime.now()).toUtc();
+    final diff = current.difference(fixTimestamp.toUtc()).inSeconds;
+    return diff <= maxAgeSeconds;
+  }
+
+  static List<Map<String, dynamic>> decodeQueue(String? rawJson) {
+    if (rawJson == null || rawJson.trim().isEmpty) return [];
+    try {
+      final parsed = jsonDecode(rawJson);
+      if (parsed is! List) return [];
+      final list = <Map<String, dynamic>>[];
+      for (final item in parsed) {
+        if (item is Map) {
+          final lat = (item['lat'] as num?)?.toDouble();
+          final lng = (item['lng'] as num?)?.toDouble();
+          final recordedAt = item['recordedAt']?.toString();
+          final orderId = item['orderId']?.toString();
+          if (lat != null && lng != null && lat != 0.0 && lng != 0.0 && recordedAt != null) {
+            list.add({
+              'lat': lat,
+              'lng': lng,
+              'recordedAt': recordedAt,
+              if (orderId != null && orderId.isNotEmpty) 'orderId': orderId,
+            });
+          }
+        }
+      }
+      return list;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  static List<Map<String, dynamic>> appendPoint(
+    List<Map<String, dynamic>> existing,
+    Map<String, dynamic> point, {
+    int maxItems = _kMaxOfflineQueueSize,
+  }) {
+    final next = List<Map<String, dynamic>>.from(existing)..add(point);
+    if (next.length > maxItems) {
+      return next.sublist(next.length - maxItems);
+    }
+    return next;
+  }
+
+  static Future<void> enqueue(
+    SharedPreferences prefs,
+    Map<String, dynamic> point,
+  ) async {
+    final current = decodeQueue(prefs.getString(_kOfflineGpsQueueKey));
+    final updated = appendPoint(current, point);
+    await prefs.setString(_kOfflineGpsQueueKey, jsonEncode(updated));
+  }
+
+  static Future<List<Map<String, dynamic>>> load(SharedPreferences prefs) async {
+    await prefs.reload();
+    return decodeQueue(prefs.getString(_kOfflineGpsQueueKey));
+  }
+
+  static Future<void> save(
+    SharedPreferences prefs,
+    List<Map<String, dynamic>> remaining,
+  ) async {
+    if (remaining.isEmpty) {
+      await prefs.remove(_kOfflineGpsQueueKey);
+    } else {
+      await prefs.setString(_kOfflineGpsQueueKey, jsonEncode(remaining));
+    }
+  }
+
+  /// Removes any queued offline GPS points tagged with [orderId] (e.g. after decline/cancel/complete)
+  /// and clears persisted active broadcast order if it matches.
+  static Future<void> purgeOrder(
+    SharedPreferences prefs,
+    String orderId,
+  ) async {
+    final cleanId = orderId.trim();
+    if (cleanId.isEmpty) return;
+
+    await prefs.reload();
+    final savedOrder = prefs.getString(_kActiveBroadcastOrderKey)?.trim();
+    if (savedOrder == cleanId) {
+      await prefs.remove(_kActiveBroadcastOrderKey);
+    }
+
+    final current = decodeQueue(prefs.getString(_kOfflineGpsQueueKey));
+    if (current.isEmpty) return;
+    final filtered = current.where((pt) => pt['orderId']?.toString().trim() != cleanId).toList();
+    if (filtered.length != current.length) {
+      await save(prefs, filtered);
+    }
+  }
+}
 
 @pragma('vm:entry-point')
 void riderLocationTaskCallback() {
@@ -23,10 +128,80 @@ class RiderLocationTaskHandler extends TaskHandler {
   String? _activeOrderId;
   DateTime? _lastSentAt;
   StreamSubscription<Position>? _bgPositionSub;
+  Timer? _streamRetryTimer;
+  int _streamRetryCount = 0;
+  bool _isDestroyed = false;
   bool _isPosting = false;
+
+  LocationSettings _buildBgLocationSettings({
+    bool forceLocationManager = false,
+    Duration? timeLimit,
+  }) {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      return AndroidSettings(
+        accuracy: LocationAccuracy.bestForNavigation,
+        distanceFilter: 8,
+        intervalDuration: const Duration(seconds: 5),
+        forceLocationManager: forceLocationManager,
+        timeLimit: timeLimit,
+      );
+    }
+    return LocationSettings(
+      accuracy: LocationAccuracy.bestForNavigation,
+      distanceFilter: 8,
+      timeLimit: timeLimit,
+    );
+  }
+
+  Future<void> _attachPositionStream({bool forceLocationManager = false}) async {
+    if (_isDestroyed) return;
+    await _bgPositionSub?.cancel();
+    _bgPositionSub = null;
+
+    try {
+      _bgPositionSub = Geolocator.getPositionStream(
+        locationSettings: _buildBgLocationSettings(
+          forceLocationManager: forceLocationManager,
+        ),
+      ).listen(
+        (Position pos) {
+          _streamRetryCount = 0;
+          _postPositionIfDue(pos, minSecondsBetweenPosts: 4);
+        },
+        onError: (Object err) {
+          debugPrint('[Rider FG Task] Position stream warning (lm=$forceLocationManager): $err');
+          _scheduleStreamRetry(useLocationManager: true);
+        },
+        onDone: () {
+          // Handles geolocator_android StreamHandlerImpl service-binding race (silent endWait/done).
+          if (!_isDestroyed) {
+            _scheduleStreamRetry(useLocationManager: _streamRetryCount >= 1);
+          }
+        },
+      );
+    } catch (e) {
+      debugPrint('[Rider FG Task] Could not start isolate position stream: $e');
+      _scheduleStreamRetry(useLocationManager: true);
+    }
+  }
+
+  void _scheduleStreamRetry({required bool useLocationManager}) {
+    if (_isDestroyed) return;
+    _streamRetryTimer?.cancel();
+    _streamRetryCount++;
+    final delayMs = (_streamRetryCount <= 1)
+        ? 500
+        : (_streamRetryCount == 2 ? 1200 : 3000);
+    _streamRetryTimer = Timer(Duration(milliseconds: delayMs), () {
+      if (!_isDestroyed) {
+        _attachPositionStream(forceLocationManager: useLocationManager);
+      }
+    });
+  }
 
   @override
   Future<void> onStart(DateTime timestamp, TaskStarter starter) async {
+    _isDestroyed = false;
     _dio = Dio(
       BaseOptions(
         baseUrl: ApiEndpoints.baseUrl,
@@ -44,33 +219,19 @@ class RiderLocationTaskHandler extends TaskHandler {
     _activeOrderId =
         (savedOrderId != null && savedOrderId.trim().isNotEmpty) ? savedOrderId.trim() : null;
 
-    try {
-      _bgPositionSub = Geolocator.getPositionStream(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.bestForNavigation,
-          distanceFilter: 8,
-        ),
-      ).listen(
-        (Position pos) {
-          _postPositionIfDue(pos, minSecondsBetweenPosts: 4);
-        },
-        onError: (Object err) {
-          debugPrint('[Rider FG Task] Position stream warning: $err');
-        },
-      );
-    } catch (e) {
-      debugPrint('[Rider FG Task] Could not start isolate position stream: $e');
-    }
-
+    await _attachPositionStream(forceLocationManager: false);
     await _captureAndPostCurrent(minSecondsBetweenPosts: 0);
   }
 
   @override
   void onRepeatEvent(DateTime timestamp) {
+    if (_bgPositionSub == null && _streamRetryTimer == null && !_isDestroyed) {
+      _attachPositionStream(forceLocationManager: false);
+    }
     final sinceLast =
         _lastSentAt == null ? 999 : DateTime.now().difference(_lastSentAt!).inSeconds;
-    if (sinceLast >= 5) {
-      _captureAndPostCurrent(minSecondsBetweenPosts: 5);
+    if (sinceLast >= 6) {
+      _captureAndPostCurrent(minSecondsBetweenPosts: 6);
     }
   }
 
@@ -89,6 +250,7 @@ class RiderLocationTaskHandler extends TaskHandler {
         }
       });
       if (changed) {
+        _lastSentAt = null;
         _captureAndPostCurrent(minSecondsBetweenPosts: 0);
       }
     }
@@ -96,6 +258,9 @@ class RiderLocationTaskHandler extends TaskHandler {
 
   @override
   Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {
+    _isDestroyed = true;
+    _streamRetryTimer?.cancel();
+    _streamRetryTimer = null;
     await _bgPositionSub?.cancel();
     _bgPositionSub = null;
   }
@@ -113,13 +278,26 @@ class RiderLocationTaskHandler extends TaskHandler {
       Position? pos;
       try {
         pos = await Geolocator.getCurrentPosition(
-          locationSettings: const LocationSettings(
-            accuracy: LocationAccuracy.bestForNavigation,
-            timeLimit: Duration(seconds: 7),
+          locationSettings: _buildBgLocationSettings(
+            forceLocationManager: false,
+            timeLimit: const Duration(seconds: 7),
           ),
         );
       } catch (_) {
-        pos = await Geolocator.getLastKnownPosition();
+        // Fallback to native Android LocationManager (works without an Activity / SettingsClient).
+        try {
+          pos = await Geolocator.getCurrentPosition(
+            locationSettings: _buildBgLocationSettings(
+              forceLocationManager: true,
+              timeLimit: const Duration(seconds: 7),
+            ),
+          );
+        } catch (_) {
+          final last = await Geolocator.getLastKnownPosition();
+          if (last != null && RiderGpsQueueHelper.isTimestampFresh(last.timestamp)) {
+            pos = last;
+          }
+        }
       }
 
       if (pos != null) {
@@ -127,6 +305,61 @@ class RiderLocationTaskHandler extends TaskHandler {
       }
     } catch (e) {
       debugPrint('[Rider FG Task] Capture error: $e');
+    }
+  }
+
+  Future<String> _postPayloadWithAutoRefresh(
+    Map<String, dynamic> body,
+    SharedPreferences prefs,
+    String currentToken,
+  ) async {
+    try {
+      await _dio.post(
+        ApiEndpoints.updateLocation,
+        data: body,
+        options: Options(headers: {'Authorization': 'Bearer $currentToken'}),
+      );
+      return currentToken;
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401) {
+        final refreshed = await _tryRefreshBackgroundToken(prefs);
+        if (refreshed == null || refreshed.isEmpty) rethrow;
+        await _dio.post(
+          ApiEndpoints.updateLocation,
+          data: body,
+          options: Options(headers: {'Authorization': 'Bearer $refreshed'}),
+        );
+        return refreshed;
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> _flushOfflineQueue(SharedPreferences prefs, String token) async {
+    final queue = await RiderGpsQueueHelper.load(prefs);
+    if (queue.isEmpty) return;
+
+    var activeToken = token;
+    var sentCount = 0;
+    for (final item in queue) {
+      try {
+        activeToken = await _postPayloadWithAutoRefresh(item, prefs, activeToken);
+        sentCount++;
+      } on DioException catch (e) {
+        final status = e.response?.statusCode;
+        // Drop permanent client/validation errors so bad items don't stall remaining points.
+        if (status != null && status >= 400 && status < 500 && status != 401 && status != 429) {
+          sentCount++;
+          continue;
+        }
+        break;
+      } catch (_) {
+        break;
+      }
+    }
+
+    if (sentCount > 0) {
+      await RiderGpsQueueHelper.save(prefs, queue.sublist(sentCount));
     }
   }
 
@@ -152,30 +385,22 @@ class RiderLocationTaskHandler extends TaskHandler {
       final savedOrder = prefs.getString(_kActiveBroadcastOrderKey);
       final orderId = _activeOrderId ??
           ((savedOrder != null && savedOrder.trim().isNotEmpty) ? savedOrder.trim() : null);
+
+      await _flushOfflineQueue(prefs, token);
+      final latestToken = prefs.getString(_kRiderTokenKey) ?? token;
+
       final body = <String, dynamic>{
         'lat': pos.latitude,
         'lng': pos.longitude,
+        'recordedAt': now.toUtc().toIso8601String(),
         if (orderId != null && orderId.isNotEmpty) 'orderId': orderId,
       };
 
       try {
-        await _dio.post(
-          ApiEndpoints.updateLocation,
-          data: body,
-          options: Options(headers: {'Authorization': 'Bearer $token'}),
-        );
-      } on DioException catch (e) {
-        if (e.response?.statusCode == 401) {
-          final refreshed = await _tryRefreshBackgroundToken(prefs);
-          if (refreshed == null || refreshed.isEmpty) rethrow;
-          await _dio.post(
-            ApiEndpoints.updateLocation,
-            data: body,
-            options: Options(headers: {'Authorization': 'Bearer $refreshed'}),
-          );
-        } else {
-          rethrow;
-        }
+        await _postPayloadWithAutoRefresh(body, prefs, latestToken);
+      } catch (e) {
+        await RiderGpsQueueHelper.enqueue(prefs, body);
+        rethrow;
       }
 
       _lastSentAt = now;
@@ -188,7 +413,7 @@ class RiderLocationTaskHandler extends TaskHandler {
         if (orderId != null) 'orderId': orderId,
       });
     } catch (e) {
-      debugPrint('[Rider FG Task] Broadcast error: $e');
+      debugPrint('[Rider FG Task] Broadcast error (queued if offline): $e');
     } finally {
       _isPosting = false;
     }

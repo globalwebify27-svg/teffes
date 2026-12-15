@@ -865,6 +865,38 @@ const getOrderById = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Order not found' });
     }
 
+    // Strictly restrict order tracking/details to owning customer, assigned rider, or authorized store/super admin
+    if (req.user) {
+      const userRole = String(req.user.role || '').toLowerCase();
+      const isAdminUser = userRole === 'superadmin' || userRole === 'admin';
+      const userStore = String(req.user.storeId || '').trim();
+      const isMatchingStoreAdmin =
+        userRole === 'storeadmin' &&
+        (userStore === 'all' ||
+          !order.storeId ||
+          userStore === order.storeId ||
+          ((userStore === 'S002' || userStore === 'S004') &&
+            (order.storeId === 'S002' || order.storeId === 'S004')));
+      const reqUid = String(req.user.id || req.user._id || '').trim();
+      const reqPhone10 = String(req.user.phone || '').replace(/\D/g, '').slice(-10);
+      const orderUid = String(order.customer?.userId || order.userId || '').trim();
+      const orderPhone10 = String(order.customer?.phone || order.customerPhone || '').replace(/\D/g, '').slice(-10);
+      const isOrderCustomer =
+        (reqUid && orderUid && reqUid === orderUid) ||
+        (reqPhone10 && orderPhone10 && reqPhone10 === orderPhone10);
+      const isAssignedRider =
+        userRole === 'rider' &&
+        ((reqUid && String(order.rider?.riderId || order.rider?.id || '') === reqUid) ||
+          (reqPhone10 && String(order.rider?.phone || '').replace(/\D/g, '').slice(-10) === reqPhone10));
+
+      if (!isAdminUser && !isMatchingStoreAdmin && !isOrderCustomer && !isAssignedRider) {
+        return res.status(403).json({
+          success: false,
+          message: 'Not authorized to view tracking details for this order',
+        });
+      }
+    }
+
     await ensureOrderDeliveryOtp(order);
     const orderObj = sanitizeOrderDates(order);
     orderObj.etaDetails = getEtaDetails(orderObj);

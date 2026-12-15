@@ -1,4 +1,5 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from "axios";
+import { reconnectSocketWithAuth } from "./socket";
 
 const getApiUrl = (): string => {
   if (typeof window !== "undefined") {
@@ -106,6 +107,7 @@ api.interceptors.response.use(
         );
         const newToken = refreshData.accessToken;
         localStorage.setItem("accessToken", newToken);
+        reconnectSocketWithAuth();
         processQueue(null, newToken);
         if (originalRequest.headers) {
           originalRequest.headers.Authorization = `Bearer ${newToken}`;

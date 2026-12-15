@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'package:rider_app/core/services/rider_foreground_location_service.dart';
 import 'package:rider_app/models/rider_order_model.dart';
 import 'package:rider_app/providers/rider_auth_provider.dart';
 import 'package:rider_app/providers/rider_location_provider.dart';
@@ -8,6 +9,7 @@ import 'package:rider_app/providers/rider_orders_provider.dart';
 import 'package:rider_app/screens/auth/login_screen.dart';
 import 'package:rider_app/screens/orders/delivery_navigation_screen.dart';
 import 'package:rider_app/screens/orders/doorstep_delivery_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -137,5 +139,67 @@ void main() {
     expect(find.text('8'), findsOneWidget);
     expect(find.text('2'), findsOneWidget);
     expect(find.text('1'), findsOneWidget);
+  });
+
+  group('RiderGpsQueueHelper freshness & bounded offline FIFO queue', () {
+    test('rejects stale getLastKnownPosition timestamps older than 45s', () {
+      final now = DateTime.utc(2026, 12, 15, 12, 0, 0);
+      final stale = now.subtract(const Duration(seconds: 46));
+      final fresh = now.subtract(const Duration(seconds: 15));
+
+      expect(RiderGpsQueueHelper.isTimestampFresh(stale, now: now), isFalse);
+      expect(RiderGpsQueueHelper.isTimestampFresh(fresh, now: now), isTrue);
+    });
+
+    test('caps offline queue at maxItems in chronological FIFO order', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+
+      for (int i = 1; i <= 55; i++) {
+        await RiderGpsQueueHelper.enqueue(prefs, {
+          'lat': 23.37 + i * 0.0001,
+          'lng': 85.31,
+          'orderId': 'TEF-100',
+          'recordedAt': '2026-12-15T12:00:${i.toString().padLeft(2, '0')}Z',
+        });
+      }
+
+      final loaded = await RiderGpsQueueHelper.load(prefs);
+      expect(loaded.length, 50);
+      expect(loaded.first['recordedAt'], '2026-12-15T12:00:06Z');
+      expect(loaded.last['recordedAt'], '2026-12-15T12:00:55Z');
+
+      await RiderGpsQueueHelper.save(prefs, loaded.sublist(10));
+      final afterPartialFlush = await RiderGpsQueueHelper.load(prefs);
+      expect(afterPartialFlush.length, 40);
+      expect(afterPartialFlush.first['recordedAt'], '2026-12-15T12:00:16Z');
+    });
+
+    test('purgeOrder removes only rejected/closed order points and clears matching active broadcast ID', () async {
+      SharedPreferences.setMockInitialValues({
+        'active_broadcast_order_id': 'TEF-REJECTED',
+      });
+      final prefs = await SharedPreferences.getInstance();
+
+      await RiderGpsQueueHelper.enqueue(prefs, {
+        'lat': 23.3711,
+        'lng': 85.3125,
+        'orderId': 'TEF-REJECTED',
+        'recordedAt': '2026-12-15T12:01:00Z',
+      });
+      await RiderGpsQueueHelper.enqueue(prefs, {
+        'lat': 23.3755,
+        'lng': 85.3166,
+        'orderId': 'TEF-NEXT',
+        'recordedAt': '2026-12-15T12:01:10Z',
+      });
+
+      await RiderGpsQueueHelper.purgeOrder(prefs, 'TEF-REJECTED');
+
+      expect(prefs.getString('active_broadcast_order_id'), isNull);
+      final remaining = await RiderGpsQueueHelper.load(prefs);
+      expect(remaining.length, 1);
+      expect(remaining.first['orderId'], 'TEF-NEXT');
+    });
   });
 }

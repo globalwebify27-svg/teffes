@@ -38,6 +38,7 @@ interface GoogleLiveMapProps {
   routePolyline?: string;
   hideSingleCustomerPin?: boolean;
   showRiderMarker?: boolean;
+  lastGpsTimestamp?: string | null;
   className?: string;
 }
 
@@ -96,6 +97,7 @@ export default function GoogleLiveMap({
   routePolyline = "",
   hideSingleCustomerPin = false,
   showRiderMarker = true,
+  lastGpsTimestamp = null,
   className = "h-52 w-full rounded-2xl overflow-hidden",
 }: GoogleLiveMapProps) {
   const mapRef = useRef<HTMLDivElement>(null);
@@ -467,76 +469,102 @@ export default function GoogleLiveMap({
     );
   }
 
-  // Visual Interactive Route Radar Fallback (Ready for Google Maps Key)
+  // Non-simulated Fallback Telemetry Card (Never fabricates or projects a rider position)
+  const isValidCoord = (lat?: number, lng?: number) =>
+    typeof lat === "number" && typeof lng === "number" && Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0;
+
+  const hasValidHub = isValidCoord(storeLat, storeLng);
+  const hasVerifiedRiderGps = Boolean(showRiderMarker && isValidCoord(riderLat, riderLng));
+
+  let formattedLastGps: string | null = null;
+  if (lastGpsTimestamp) {
+    const dt = new Date(lastGpsTimestamp);
+    if (!Number.isNaN(dt.getTime())) {
+      formattedLastGps = dt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true });
+    }
+  }
+  const gpsStatusLine = formattedLastGps ? `Last GPS: ${formattedLastGps}` : "Awaiting live GPS";
+
   return (
-    <div className={`relative border border-gray-200 bg-slate-100 flex items-center justify-center shadow-inner ${className}`}>
-      {/* City Street Grid Visual */}
+    <div className={`relative border border-gray-200 bg-slate-50 flex flex-col justify-between p-4 shadow-inner ${className}`}>
+      {/* Subtle Grid Backdrop */}
       <div
-        className="absolute inset-0 opacity-20"
+        className="absolute inset-0 opacity-15 pointer-events-none"
         style={{
-          backgroundImage:
-            "radial-gradient(#941717 1px, transparent 1px), radial-gradient(#941717 1px, #f8fafc 1px)",
-          backgroundSize: "24px 24px",
-          backgroundPosition: "0 0, 12px 12px",
+          backgroundImage: "radial-gradient(#941717 1px, transparent 1px)",
+          backgroundSize: "20px 20px",
         }}
       />
 
-      {/* Pulsing GPS Radar Ring */}
-      <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-        <div className="w-48 h-48 rounded-full border border-amber-400/20 animate-ping opacity-40" />
-      </div>
-
-      {/* Animated Route Line */}
-      <svg className="absolute inset-0 w-full h-full pointer-events-none">
-        <line
-          x1="16%"
-          y1="72%"
-          x2="84%"
-          y2="28%"
-          stroke="#941717"
-          strokeWidth="3.5"
-          strokeDasharray="6,6"
-          className="animate-pulse"
-        />
-      </svg>
-
-      {/* Origin: Butchery Hub */}
-      <div className="absolute left-[10%] bottom-[16%] text-center">
-        <div className="w-8 h-8 rounded-full bg-primary text-white flex items-center justify-center mx-auto shadow-md border-2 border-white">
-          <span className="material-symbols-outlined text-[16px]">storefront</span>
+      {/* Header Status Pill */}
+      <div className="relative z-10 flex items-center justify-between gap-2 flex-wrap">
+        <div className="bg-white/95 px-2.5 py-1 rounded-lg border border-gray-200 text-[10px] font-bold text-gray-700 flex items-center gap-1.5 shadow-2xs">
+          <span className={`w-2 h-2 rounded-full ${hasVerifiedRiderGps ? "bg-emerald-500 animate-pulse" : "bg-amber-500"}`} />
+          <span>{hasVerifiedRiderGps ? `Live GPS Verified · ${orderStatus}` : gpsStatusLine}</span>
         </div>
-        <span className="text-[10px] font-extrabold text-gray-800 bg-white/95 px-2 py-0.5 rounded shadow-2xs mt-1 block whitespace-nowrap">
-          {storeName}
-        </span>
+        {formattedLastGps && hasVerifiedRiderGps && (
+          <span className="bg-white/95 px-2 py-0.5 rounded-md border border-gray-200 text-[10px] font-semibold text-gray-600">
+            Last GPS: {formattedLastGps}
+          </span>
+        )}
       </div>
 
-      {/* Moving Rider Marker (Reacts dynamically to real-time coordinates) */}
-      <div className="absolute left-[50%] top-[38%] text-center -translate-x-1/2 -translate-y-1/2">
-        <div className="relative">
-          <div className="w-10 h-10 rounded-full bg-amber-500 text-white flex items-center justify-center mx-auto shadow-lg ring-4 ring-amber-300/60 animate-bounce">
-            <span className="material-symbols-outlined text-[20px]">two_wheeler</span>
+      {/* Waypoints & Verified Telemetry (No projected rider marker) */}
+      <div className="relative z-10 grid grid-cols-1 sm:grid-cols-3 gap-2.5 my-auto py-2">
+        {hasValidHub && (
+          <div className="bg-white/95 border border-gray-200 rounded-xl p-2.5 shadow-2xs flex items-start gap-2">
+            <div className="w-7 h-7 rounded-full bg-primary text-white flex items-center justify-center shrink-0">
+              <span className="material-symbols-outlined text-[15px]">storefront</span>
+            </div>
+            <div className="min-w-0">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-gray-500">Hub</div>
+              <div className="text-[11px] font-extrabold text-gray-900 truncate">{storeName}</div>
+              <div className="text-[10px] font-mono text-gray-500">
+                {storeLat.toFixed(5)}, {storeLng.toFixed(5)}
+              </div>
+            </div>
           </div>
-          <span className="absolute -top-1 -right-1 w-3 h-3 bg-emerald-500 rounded-full ring-2 ring-white animate-pulse" />
-        </div>
-        <span className="text-[10.5px] font-extrabold text-amber-950 bg-amber-100/95 border border-amber-200 px-2 py-0.5 rounded-full shadow-xs mt-1 block whitespace-nowrap">
-          {riderName} is here
-        </span>
-      </div>
+        )}
 
-      {/* Destination: Customer Kitchen */}
-      <div className="absolute right-[10%] top-[14%] text-center">
-        <div className="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center mx-auto shadow-md border-2 border-white">
-          <span className="material-symbols-outlined text-[16px]">home</span>
+        <div className="bg-white/95 border border-amber-200 rounded-xl p-2.5 shadow-2xs flex items-start gap-2">
+          <div
+            className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
+              hasVerifiedRiderGps ? "bg-amber-500 text-white" : "bg-amber-100 text-amber-800"
+            }`}
+          >
+            <span className="material-symbols-outlined text-[15px]">two_wheeler</span>
+          </div>
+          <div className="min-w-0">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-amber-800">{riderName}</div>
+            {hasVerifiedRiderGps ? (
+              <>
+                <div className="text-[11px] font-extrabold text-gray-900">Verified GPS</div>
+                <div className="text-[10px] font-mono text-gray-600">
+                  {riderLat.toFixed(5)}, {riderLng.toFixed(5)}
+                </div>
+              </>
+            ) : (
+              <div className="text-[11px] font-bold text-amber-900">{gpsStatusLine}</div>
+            )}
+          </div>
         </div>
-        <span className="text-[10px] font-extrabold text-gray-800 bg-white/95 px-2 py-0.5 rounded shadow-2xs mt-1 block whitespace-nowrap max-w-[110px] truncate">
-          {customerAddress || "Your Kitchen"}
-        </span>
-      </div>
 
-      {/* Status Overlay Badge */}
-      <div className="absolute top-2.5 left-2.5 bg-white/90 backdrop-blur-xs px-2.5 py-1 rounded-lg border border-gray-200 text-[9.5px] font-bold text-gray-700 flex items-center gap-1.5 shadow-2xs">
-        <span className="w-2 h-2 rounded-full bg-amber-500 animate-ping" />
-        <span>Live GPS · {orderStatus}</span>
+        {!hideSingleCustomerPin && isValidCoord(customerLat, customerLng) && (
+          <div className="bg-white/95 border border-emerald-200 rounded-xl p-2.5 shadow-2xs flex items-start gap-2">
+            <div className="w-7 h-7 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0">
+              <span className="material-symbols-outlined text-[15px]">home</span>
+            </div>
+            <div className="min-w-0">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">Destination</div>
+              <div className="text-[11px] font-extrabold text-gray-900 truncate">
+                {customerAddress || "Your Kitchen"}
+              </div>
+              <div className="text-[10px] font-mono text-gray-500">
+                {customerLat.toFixed(5)}, {customerLng.toFixed(5)}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

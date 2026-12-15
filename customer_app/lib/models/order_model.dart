@@ -6,6 +6,7 @@ class OrderRiderModel {
   final String? eta;
   final double? lat;
   final double? lng;
+  final String? lastLocationUpdatedAt;
 
   OrderRiderModel({
     this.name,
@@ -15,6 +16,7 @@ class OrderRiderModel {
     this.eta,
     this.lat,
     this.lng,
+    this.lastLocationUpdatedAt,
   });
 
   factory OrderRiderModel.fromJson(Map<String, dynamic> json) {
@@ -26,6 +28,7 @@ class OrderRiderModel {
       eta: json['eta']?.toString(),
       lat: (json['lat'] as num?)?.toDouble(),
       lng: (json['lng'] as num?)?.toDouble(),
+      lastLocationUpdatedAt: json['lastLocationUpdatedAt']?.toString(),
     );
   }
 }

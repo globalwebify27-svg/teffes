@@ -1,7 +1,9 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../core/constants/api_endpoints.dart';
 import '../core/network/api_client.dart';
+import '../core/services/rider_foreground_location_service.dart';
 import '../models/rider_order_model.dart';
 import '../models/rider_earnings_model.dart';
 
@@ -103,6 +105,11 @@ class RiderOrdersProvider with ChangeNotifier {
   Future<bool> rejectOrder(String orderId) async {
     _error = null;
     try {
+      final matchedPublicId = _activeOrder?.orderId ??
+          _availableOrders
+              .where((o) => o.orderId == orderId || o.id == orderId || o.orderNumber == orderId)
+              .map((o) => o.orderId)
+              .firstOrNull;
       final res = await _api.post(ApiEndpoints.rejectOrder(orderId));
       if (res.data['success'] == true) {
         _availableOrders.removeWhere((o) =>
@@ -114,6 +121,13 @@ class RiderOrdersProvider with ChangeNotifier {
             _activeOrder?.orderNumber == orderId) {
           _activeOrder = null;
         }
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await RiderGpsQueueHelper.purgeOrder(prefs, orderId);
+          if (matchedPublicId != null && matchedPublicId != orderId) {
+            await RiderGpsQueueHelper.purgeOrder(prefs, matchedPublicId);
+          }
+        } catch (_) {}
         notifyListeners();
         fetchAvailableOrders();
         return true;

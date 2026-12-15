@@ -5,6 +5,7 @@ import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_dimensions.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../models/rider_order_model.dart';
+import '../../providers/rider_auth_provider.dart';
 import '../../providers/rider_location_provider.dart';
 import '../../providers/rider_orders_provider.dart';
 import '../orders/hub_pickup_screen.dart';
@@ -99,8 +100,14 @@ class _NewOrderAlertSheetState extends State<NewOrderAlertSheet> {
   Future<void> _handleReject() async {
     setState(() => _isProcessing = true);
     final ordersProvider = context.read<RiderOrdersProvider>();
+    final locProvider = context.read<RiderLocationProvider>();
+    final dutyOnline = context.read<RiderAuthProvider>().isDutyOnline;
     await ordersProvider.rejectOrder(widget.order.id);
     if (!mounted) return;
+    locProvider.startTelemetryBroadcast(
+      ordersProvider.activeOrder?.orderId,
+      dutyOnline: dutyOnline,
+    );
     Navigator.of(context).pop();
   }
 

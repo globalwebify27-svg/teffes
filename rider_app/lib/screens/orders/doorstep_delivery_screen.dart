@@ -41,6 +41,7 @@ class _DoorstepDeliveryScreenState extends State<DoorstepDeliveryScreen> {
   final TextEditingController _cashReceivedController = TextEditingController();
   double _changeToReturn = 0.0;
   bool _isSubmitting = false;
+  bool _deliveryCompleted = false;
 
   // Doorstep payment state (Cash vs Dynamic UPI QR)
   String _paymentMode = 'cash'; // 'cash' | 'qr'
@@ -269,6 +270,7 @@ class _DoorstepDeliveryScreenState extends State<DoorstepDeliveryScreen> {
     if (!mounted) return;
 
     if (success) {
+      setState(() => _deliveryCompleted = true);
       final dutyOnline = context.read<RiderAuthProvider>().isDutyOnline;
       context.read<RiderLocationProvider>().startTelemetryBroadcast(null, dutyOnline: dutyOnline);
       _showSuccessDialog();
@@ -282,98 +284,122 @@ class _DoorstepDeliveryScreenState extends State<DoorstepDeliveryScreen> {
     }
   }
 
+  void _goToDashboard([BuildContext? dialogCtx]) {
+    if (dialogCtx != null && Navigator.of(dialogCtx).canPop()) {
+      Navigator.of(dialogCtx).pop();
+    }
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const MainShellScreen()),
+      (route) => false,
+    );
+  }
+
   void _showSuccessDialog() {
     showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (dialogCtx) => Dialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 72,
-                height: 72,
-                decoration: const BoxDecoration(
-                  color: AppColors.dutyOnlineBg,
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.check_circle_rounded,
-                  color: AppColors.dutyOnline,
-                  size: 44,
-                ),
-              ),
-              const SizedBox(height: 18),
-              const Text(
-                'Delivery Completed!',
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Order #${widget.order.orderNumber} successfully delivered to ${widget.order.customerName}.',
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 13,
-                  color: AppColors.textSecondary,
-                ),
-              ),
-              const SizedBox(height: 16),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                decoration: BoxDecoration(
-                  color: AppColors.surfacePorcelain,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppColors.borderHairline),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text(
-                      'Rider Payout Credited:',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textSecondary),
+      builder: (dialogCtx) => PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) {
+            _goToDashboard(dialogCtx);
+          }
+        },
+        child: Dialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Align(
+                  alignment: Alignment.topRight,
+                  child: InkWell(
+                    onTap: () => _goToDashboard(dialogCtx),
+                    borderRadius: BorderRadius.circular(20),
+                    child: const Padding(
+                      padding: EdgeInsets.all(4),
+                      child: Icon(Icons.close_rounded, size: 20, color: AppColors.textMuted),
                     ),
-                    Text(
-                      '+ ${CurrencyFormatter.format(widget.order.riderEarning)}',
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w900,
-                        color: AppColors.dutyOnline,
+                  ),
+                ),
+                Container(
+                  width: 72,
+                  height: 72,
+                  decoration: const BoxDecoration(
+                    color: AppColors.dutyOnlineBg,
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.check_circle_rounded,
+                    color: AppColors.dutyOnline,
+                    size: 44,
+                  ),
+                ),
+                const SizedBox(height: 18),
+                const Text(
+                  'Delivery Completed!',
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Order #${widget.order.orderNumber} successfully delivered to ${widget.order.customerName}.',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  decoration: BoxDecoration(
+                    color: AppColors.surfacePorcelain,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppColors.borderHairline),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Rider Payout Credited:',
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textSecondary),
                       ),
+                      Text(
+                        '+ ${CurrencyFormatter.format(widget.order.riderEarning)}',
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w900,
+                          color: AppColors.dutyOnline,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 24),
+                SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: ElevatedButton(
+                    onPressed: () => _goToDashboard(dialogCtx),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primaryMaroon,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 24),
-              SizedBox(
-                width: double.infinity,
-                height: 48,
-                child: ElevatedButton(
-                  onPressed: () {
-                    Navigator.of(dialogCtx).pop();
-                    Navigator.of(context).pushAndRemoveUntil(
-                      MaterialPageRoute(builder: (_) => const MainShellScreen()),
-                      (route) => false,
-                    );
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primaryMaroon,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
-                  child: const Text(
-                    'Return to Dashboard',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                    child: const Text(
+                      'Return to Dashboard',
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -464,17 +490,24 @@ class _DoorstepDeliveryScreenState extends State<DoorstepDeliveryScreen> {
   Widget build(BuildContext context) {
     final order = widget.order;
 
-    return Scaffold(
-      backgroundColor: AppColors.background,
-      appBar: AppBar(
-        title: const Text(
-          'Doorstep Handover',
-          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18),
+    return PopScope(
+      canPop: !_deliveryCompleted,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _deliveryCompleted) {
+          _goToDashboard();
+        }
+      },
+      child: Scaffold(
+        backgroundColor: AppColors.background,
+        appBar: AppBar(
+          title: const Text(
+            'Doorstep Handover',
+            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18),
+          ),
+          backgroundColor: Colors.white,
+          foregroundColor: AppColors.textPrimary,
+          elevation: 0.5,
         ),
-        backgroundColor: Colors.white,
-        foregroundColor: AppColors.textPrimary,
-        elevation: 0.5,
-      ),
       body: SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(16, 16, 16, 24 + MediaQuery.of(context).viewPadding.bottom),
         child: Column(
@@ -1085,6 +1118,7 @@ class _DoorstepDeliveryScreenState extends State<DoorstepDeliveryScreen> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

@@ -1952,6 +1952,24 @@ const getRiderTracking = async (req, res, next) => {
         ? 'S001'
         : storeId;
 
+    // Prevent Store Admins of one store from inspecting live GPS of riders from another store
+    const requesterRole = String(req.user?.role || '').toLowerCase();
+    const isSuperOrGlobal =
+      requesterRole === 'superadmin' ||
+      requesterRole === 'admin' ||
+      !storeId ||
+      storeId === 'all';
+    if (!isSuperOrGlobal && rider?.storeId && rider.storeId !== 'all') {
+      const riderStoreResolved = resolveStoreId(rider.storeId);
+      const adminStoreResolved = resolveStoreId(storeId);
+      if (riderStoreResolved !== adminStoreResolved) {
+        return res.status(403).json({
+          success: false,
+          message: 'Not authorized to view tracking for riders assigned to another store',
+        });
+      }
+    }
+
     const store = await getStoreById(effectiveStoreId);
     const geoCoords = Array.isArray(store?.location?.coordinates) ? store.location.coordinates : null;
     const storeLat = Number(store?.lat) || (geoCoords ? Number(geoCoords[1]) : 0) || 23.371071;

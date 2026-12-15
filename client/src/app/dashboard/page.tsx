@@ -86,7 +86,7 @@ export default function DashboardPage() {
 
   // Live Track Rider Modal state
   const [trackingOrder, setTrackingOrder] = useState<any | null>(null);
-  const [liveRiderCoords, setLiveRiderCoords] = useState<{ lat: number; lng: number; eta?: string; polyline?: string } | null>(null);
+  const [liveRiderCoords, setLiveRiderCoords] = useState<{ lat: number; lng: number; eta?: string; polyline?: string; timestamp?: string } | null>(null);
 
   // New modal states
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
@@ -254,6 +254,7 @@ export default function DashboardPage() {
           lng: Number(data.lng),
           eta: data.eta || "12 mins",
           polyline: typeof data.polyline === "string" && data.polyline.length > 0 ? data.polyline : prev?.polyline,
+          timestamp: data.timestamp || new Date().toISOString(),
         }));
       }
     };
@@ -2401,6 +2402,7 @@ export default function DashboardPage() {
                   routePolyline={liveRiderCoords?.polyline || trackingOrder.routePolyline || ""}
                   trail={Array.isArray(trackingOrder.riderTrail) ? trackingOrder.riderTrail : undefined}
                   showRiderMarker={Boolean(liveRiderCoords?.lat || trackingOrder.rider?.lat)}
+                  lastGpsTimestamp={liveRiderCoords?.timestamp || trackingOrder.rider?.lastLocationUpdatedAt || null}
                   className="h-52 w-full rounded-2xl overflow-hidden shadow-inner"
                 />
               ) : (

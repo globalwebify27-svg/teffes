@@ -99,9 +99,26 @@ export default function AdminTrackRiderModal({ target, onClose }: AdminTrackRide
   useEffect(() => {
     const socket = getSocket();
     const storeIdToJoin = target.storeId || store?.storeId;
-    if (storeIdToJoin) {
-      socket.emit("join:store", storeIdToJoin);
-    }
+    const joinRooms = () => {
+      if (storeIdToJoin) {
+        socket.emit("join:store", storeIdToJoin);
+      }
+      if (typeof window !== "undefined") {
+        try {
+          const rawUser = window.localStorage.getItem("user");
+          const parsedUser = rawUser ? JSON.parse(rawUser) : null;
+          const role = String(parsedUser?.role || "").toLowerCase();
+          if (role === "superadmin" || role === "admin") {
+            socket.emit("join:role", "superadmin");
+          }
+        } catch {
+          // Ignore malformed localStorage state
+        }
+      }
+    };
+
+    joinRooms();
+    socket.on("connect", joinRooms);
 
     const handleStoreRiderLocation = (data: any) => {
       if (!data) return;
@@ -155,6 +172,7 @@ export default function AdminTrackRiderModal({ target, onClose }: AdminTrackRide
     socket.on("order:status_changed", handleStatusChange);
 
     return () => {
+      socket.off("connect", joinRooms);
       socket.off("store:rider:location_changed", handleStoreRiderLocation);
       socket.off("order:status_changed", handleStatusChange);
     };
@@ -386,6 +404,7 @@ export default function AdminTrackRiderModal({ target, onClose }: AdminTrackRide
                   storeLng={storeLng}
                   hideSingleCustomerPin={true}
                   showRiderMarker={hasLiveGps}
+                  lastGpsTimestamp={livePos?.updatedAt || rider?.lastLocation?.updatedAt || null}
                   trail={trail}
                   stops={stops}
                   routePolyline={routePolyline}

@@ -1,7 +1,135 @@
 const { Server } = require('socket.io');
 const { updateDoc } = require('./lib/firestore');
+const { resolveUserFromJwt } = require('./middlewares/auth');
+const { getOrderById: getOrderByIdFS } = require('./services/firestore/order.firestore.service');
 
 let io = null;
+
+const CLOSED_TRACKING_STATUSES = new Set(['Delivered', 'Cancelled', 'Rejected']);
+
+const clean10Phone = (val) => String(val || '').replace(/\D/g, '').slice(-10);
+
+const storesMatch = (storeA, storeB) => {
+  const a = String(storeA || '').trim();
+  const b = String(storeB || '').trim();
+  if (!a || !b) return false;
+  if (a === b) return true;
+  return (a === 'S002' || a === 'S004') && (b === 'S002' || b === 'S004');
+};
+
+const authorizeOrderRoomAccess = async (user, rawOrderId) => {
+  if (!user || !rawOrderId) return { allowed: false, reason: 'Unauthorized' };
+  const raw = String(rawOrderId).trim();
+  const cleanOrderId = raw.startsWith('order:') ? raw.slice(6).trim() : raw;
+  if (!cleanOrderId) return { allowed: false, reason: 'Invalid order ID' };
+
+  const order = await getOrderByIdFS(cleanOrderId).catch(() => null);
+  if (!order) {
+    return { allowed: false, reason: 'Order not found or unauthorized' };
+  }
+
+  const role = String(user.role || '').toLowerCase();
+  const uid = String(user.id || user._id || '').trim();
+  const uPhone = clean10Phone(user.phone);
+  const uEmail = String(user.email || '').trim().toLowerCase();
+
+  if (role === 'superadmin' || role === 'admin') {
+    return { allowed: true, cleanOrderId, order };
+  }
+
+  if (role === 'storeadmin') {
+    const adminStore = String(user.storeId || '').trim();
+    if (adminStore === 'all' || !order.storeId || storesMatch(adminStore, order.storeId)) {
+      return { allowed: true, cleanOrderId, order };
+    }
+    return { allowed: false, reason: 'Store Admin is not authorized for another store order' };
+  }
+
+  if (role === 'rider') {
+    if (CLOSED_TRACKING_STATUSES.has(order.status)) {
+      return { allowed: false, reason: 'Cannot join tracking room for inactive or closed order' };
+    }
+    const orderRiderId = String(order.rider?.riderId || order.rider?.id || '').trim();
+    const orderRiderPhone = clean10Phone(order.rider?.phone);
+    const isAssigned =
+      (uid && orderRiderId && uid === orderRiderId) ||
+      (uPhone && orderRiderPhone && uPhone === orderRiderPhone);
+    if (!isAssigned) {
+      return { allowed: false, reason: 'Rider is only authorized for their assigned active orders' };
+    }
+    return { allowed: true, cleanOrderId, order };
+  }
+
+  // Customer (default non-privileged user): strictly own order only
+  const orderCustomerId = String(order.customer?.userId || order.userId || '').trim();
+  const orderCustomerPhone = clean10Phone(order.customer?.phone || order.customerPhone);
+  const orderCustomerEmail = String(order.customer?.email || '').trim().toLowerCase();
+  const isOwner =
+    (uid && orderCustomerId && uid === orderCustomerId) ||
+    (uPhone && orderCustomerPhone && uPhone === orderCustomerPhone) ||
+    (uEmail && orderCustomerEmail && uEmail === orderCustomerEmail);
+
+  if (!isOwner) {
+    return { allowed: false, reason: 'Customer is not authorized to join another user order room' };
+  }
+  return { allowed: true, cleanOrderId, order };
+};
+
+const authorizeStoreRoomAccess = (user, rawStoreId) => {
+  if (!user || !rawStoreId) return { allowed: false, reason: 'Unauthorized' };
+  const raw = String(rawStoreId).trim();
+  const cleanStoreId = raw.startsWith('store:') ? raw.slice(6).trim() : raw;
+  if (!cleanStoreId) return { allowed: false, reason: 'Invalid store ID' };
+
+  const role = String(user.role || '').toLowerCase();
+  if (role === 'superadmin' || role === 'admin') {
+    return { allowed: true, cleanStoreId };
+  }
+  if (role === 'storeadmin') {
+    const adminStore = String(user.storeId || '').trim();
+    if (adminStore === 'all' || storesMatch(adminStore, cleanStoreId)) {
+      return { allowed: true, cleanStoreId };
+    }
+    return { allowed: false, reason: 'Store Admin cannot join another store room' };
+  }
+  return { allowed: false, reason: 'Only authorized store or admin users may join store rooms' };
+};
+
+const authorizeRoleRoomAccess = (user, rawRole) => {
+  if (!user || !rawRole) return { allowed: false, reason: 'Unauthorized' };
+  const raw = String(rawRole).trim().toLowerCase();
+  const cleanRole = raw.startsWith('role:') ? raw.slice(5).trim() : raw;
+  if (!cleanRole) return { allowed: false, reason: 'Invalid role' };
+
+  const userRole = String(user.role || '').toLowerCase();
+  if (userRole === 'superadmin' || userRole === 'admin') {
+    if (['superadmin', 'admin', 'storeadmin'].includes(cleanRole)) {
+      return { allowed: true, cleanRole };
+    }
+    return { allowed: false, reason: 'Unsupported role room' };
+  }
+  if (userRole === 'storeadmin' && cleanRole === 'storeadmin') {
+    return { allowed: true, cleanRole };
+  }
+  if ((userRole === 'rider' || userRole === 'customer') && cleanRole === userRole) {
+    return { allowed: true, cleanRole };
+  }
+  return { allowed: false, reason: `User role '${userRole}' is not authorized to join 'role:${cleanRole}'` };
+};
+
+const authorizeUserRoomAccess = (user, rawUserId) => {
+  if (!user || !rawUserId) return { allowed: false, reason: 'Unauthorized' };
+  const raw = String(rawUserId).trim();
+  const cleanUserId = raw.startsWith('user:') ? raw.slice(5).trim() : raw;
+  if (!cleanUserId) return { allowed: false, reason: 'Invalid user ID' };
+
+  const role = String(user.role || '').toLowerCase();
+  const uid = String(user.id || user._id || '').trim();
+  if (role === 'superadmin' || role === 'admin' || (uid && uid === cleanUserId)) {
+    return { allowed: true, cleanUserId };
+  }
+  return { allowed: false, reason: 'Not authorized to join another user personal room' };
+};
 
 const initSocket = (httpServer) => {
   io = new Server(httpServer, {
@@ -15,15 +143,106 @@ const initSocket = (httpServer) => {
     transports: ['websocket', 'polling'],
   });
 
-  io.on('connection', (socket) => {
-    console.log(`[Socket.IO] Client connected: ${socket.id}`);
+  // Strict JWT Handshake Authentication
+  io.use(async (socket, next) => {
+    try {
+      const authHeader = socket.handshake?.headers?.authorization;
+      const bearerToken =
+        typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+          ? authHeader.slice(7).trim()
+          : '';
+      const handshakeToken =
+        socket.handshake?.auth?.token ||
+        bearerToken ||
+        socket.handshake?.query?.token ||
+        '';
 
-    // Universal room join (accepts either 'order:123' or any room identifier)
-    socket.on('join', (room) => {
-      if (room) {
-        socket.join(room);
-        console.log(`[Socket.IO] Socket ${socket.id} joined room ${room}`);
+      if (!handshakeToken || typeof handshakeToken !== 'string') {
+        return next(new Error('Unauthorized: JWT authentication token required'));
       }
+
+      const user = await resolveUserFromJwt(handshakeToken);
+      if (!user) {
+        return next(new Error('Unauthorized: Invalid or inactive JWT user'));
+      }
+
+      socket.data.user = user;
+      return next();
+    } catch (err) {
+      return next(new Error(`Unauthorized: ${err.message || 'Invalid or expired JWT token'}`));
+    }
+  });
+
+  io.on('connection', (socket) => {
+    const authUser = socket.data.user;
+    console.log(`[Socket.IO] Authenticated client connected: ${socket.id} (${authUser?.role || 'user'})`);
+
+    const rejectRoomJoin = (event, target, reason, ack) => {
+      console.warn(
+        `[Socket.IO] Rejected ${event} (${target}) for user=${authUser?.id || authUser?._id} role=${authUser?.role}: ${reason}`
+      );
+      socket.emit('room:error', { event, target, message: reason });
+      if (typeof ack === 'function') {
+        ack({ ok: false, error: reason });
+      }
+    };
+
+    const handleJoinOrder = async (orderId, ack) => {
+      const check = await authorizeOrderRoomAccess(authUser, orderId);
+      if (!check.allowed) {
+        return rejectRoomJoin('join:order', orderId, check.reason, ack);
+      }
+      const room = `order:${check.cleanOrderId}`;
+      socket.join(room);
+      console.log(`[Socket.IO] Socket ${socket.id} joined room ${room}`);
+      if (typeof ack === 'function') ack({ ok: true, room });
+    };
+
+    const handleJoinStore = (storeId, ack) => {
+      const check = authorizeStoreRoomAccess(authUser, storeId);
+      if (!check.allowed) {
+        return rejectRoomJoin('join:store', storeId, check.reason, ack);
+      }
+      const room = `store:${check.cleanStoreId}`;
+      socket.join(room);
+      if (check.cleanStoreId === 'S004' || check.cleanStoreId === 'S002') {
+        socket.join('store:S004');
+        socket.join('store:S002');
+      }
+      console.log(`[Socket.IO] Socket ${socket.id} joined store room ${room}`);
+      if (typeof ack === 'function') ack({ ok: true, room });
+    };
+
+    const handleJoinRole = (role, ack) => {
+      const check = authorizeRoleRoomAccess(authUser, role);
+      if (!check.allowed) {
+        return rejectRoomJoin('join:role', role, check.reason, ack);
+      }
+      const room = `role:${check.cleanRole}`;
+      socket.join(room);
+      console.log(`[Socket.IO] Socket ${socket.id} joined role room ${room}`);
+      if (typeof ack === 'function') ack({ ok: true, room });
+    };
+
+    const handleJoinUser = (userId, ack) => {
+      const check = authorizeUserRoomAccess(authUser, userId);
+      if (!check.allowed) {
+        return rejectRoomJoin('join:user', userId, check.reason, ack);
+      }
+      const room = `user:${check.cleanUserId}`;
+      socket.join(room);
+      console.log(`[Socket.IO] Socket ${socket.id} joined user room ${room}`);
+      if (typeof ack === 'function') ack({ ok: true, room });
+    };
+
+    // Universal room join enforces prefix-specific authorization (never allows blind joins)
+    socket.on('join', async (rawRoom, ack) => {
+      const room = String(rawRoom || '').trim();
+      if (room.startsWith('order:')) return handleJoinOrder(room, ack);
+      if (room.startsWith('store:')) return handleJoinStore(room, ack);
+      if (room.startsWith('role:')) return handleJoinRole(room, ack);
+      if (room.startsWith('user:')) return handleJoinUser(room, ack);
+      return rejectRoomJoin('join', rawRoom, 'Unauthorized or invalid room prefix', ack);
     });
 
     socket.on('leave', (room) => {
@@ -33,64 +252,30 @@ const initSocket = (httpServer) => {
       }
     });
 
-    // Join store room for store-admin order alerts
-    socket.on('join:store', (storeId) => {
-      if (storeId) {
-        const room = storeId.startsWith('store:') ? storeId : `store:${storeId}`;
-        socket.join(room);
-        console.log(`[Socket.IO] Socket ${socket.id} joined store room ${room}`);
-        if (storeId === 'S004' || storeId === 'S002') {
-          socket.join('store:S004');
-          socket.join('store:S002');
-        }
-      }
-    });
+    socket.on('join:store', (storeId, ack) => handleJoinStore(storeId, ack));
 
     socket.on('leave:store', (storeId) => {
       if (storeId) {
-        const room = storeId.startsWith('store:') ? storeId : `store:${storeId}`;
+        const room = String(storeId).startsWith('store:') ? storeId : `store:${storeId}`;
         socket.leave(room);
         console.log(`[Socket.IO] Socket ${socket.id} left store room ${room}`);
       }
     });
 
-    // Join role room (e.g. 'role:superadmin')
-    socket.on('join:role', (role) => {
-      if (role) {
-        const room = `role:${role}`;
-        socket.join(room);
-        console.log(`[Socket.IO] Socket ${socket.id} joined role room ${room}`);
-      }
-    });
+    socket.on('join:role', (role, ack) => handleJoinRole(role, ack));
 
-    // Join order room for real-time tracking
-    socket.on('join:order', (orderId) => {
-      if (orderId) {
-        const room = orderId.startsWith('order:') ? orderId : `order:${orderId}`;
-        socket.join(room);
-        console.log(`[Socket.IO] Socket ${socket.id} joined room ${room}`);
-      }
-    });
+    socket.on('join:order', (orderId, ack) => handleJoinOrder(orderId, ack));
 
-    // Leave order room
     socket.on('leave:order', (orderId) => {
       if (orderId) {
-        const room = orderId.startsWith('order:') ? orderId : `order:${orderId}`;
+        const room = String(orderId).startsWith('order:') ? orderId : `order:${orderId}`;
         socket.leave(room);
         console.log(`[Socket.IO] Socket ${socket.id} left room ${room}`);
       }
     });
 
-    // Join user personal room for real-time wallet & account updates
-    socket.on('join:user', (userId) => {
-      if (userId) {
-        const room = `user:${userId}`;
-        socket.join(room);
-        console.log(`[Socket.IO] Socket ${socket.id} joined user room ${room}`);
-      }
-    });
+    socket.on('join:user', (userId, ack) => handleJoinUser(userId, ack));
 
-    // Leave user personal room
     socket.on('leave:user', (userId) => {
       if (userId) {
         const room = `user:${userId}`;
@@ -99,40 +284,74 @@ const initSocket = (httpServer) => {
       }
     });
 
-    // Rider updates their live GPS location via Socket
-    const handleRiderLocationUpdate = async (data) => {
+    // Rider updates their live GPS location via Socket (strictly restricted to assigned active rider or admin)
+    const handleRiderLocationUpdate = async (data, ack) => {
       try {
         const { orderId, lat, lng, latitude, longitude, eta, riderId } = data || {};
         const finalLat = lat !== undefined ? lat : latitude;
         const finalLng = lng !== undefined ? lng : longitude;
 
-        if (!orderId || finalLat === undefined || finalLng === undefined) return;
+        if (!orderId || finalLat === undefined || finalLng === undefined) {
+          if (typeof ack === 'function') ack({ ok: false, error: 'Missing orderId or coordinates' });
+          return;
+        }
 
+        const role = String(authUser?.role || '').toLowerCase();
+        if (!['rider', 'superadmin', 'admin'].includes(role)) {
+          if (typeof ack === 'function') ack({ ok: false, error: 'Unauthorized role for rider location broadcast' });
+          return;
+        }
+
+        const order = await getOrderByIdFS(String(orderId).trim()).catch(() => null);
+        if (!order || CLOSED_TRACKING_STATUSES.has(order.status)) {
+          if (typeof ack === 'function') ack({ ok: false, error: 'Order not active for tracking' });
+          return;
+        }
+
+        if (role === 'rider') {
+          const uid = String(authUser.id || authUser._id || '').trim();
+          const uPhone = clean10Phone(authUser.phone);
+          const oRiderId = String(order.rider?.riderId || order.rider?.id || '').trim();
+          const oRiderPhone = clean10Phone(order.rider?.phone);
+          const isAssigned = (uid && oRiderId === uid) || (uPhone && oRiderPhone === uPhone);
+          if (!isAssigned) {
+            if (typeof ack === 'function') ack({ ok: false, error: 'Rider not assigned to this order' });
+            return;
+          }
+        }
+
+        const nowIso = new Date().toISOString();
         const locationPayload = {
-          orderId,
-          riderId: riderId || '',
+          orderId: order.orderId || orderId,
+          riderId: riderId || authUser?.id || '',
           latitude: Number(finalLat),
           longitude: Number(finalLng),
           lat: Number(finalLat),
           lng: Number(finalLng),
           eta: eta || '12 mins',
-          timestamp: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
+          timestamp: nowIso,
+          updatedAt: nowIso,
         };
 
-        // Broadcast immediately to anyone tracking this order in Google Maps
-        const room = `order:${orderId}`;
-        io.to(room).emit('rider:location:update', locationPayload);
-        io.to(room).emit('rider:location_changed', locationPayload);
+        const publicOrderId = order.orderId || orderId;
+        const orderDocId = order.id || order._id || orderId;
+        const rooms = new Set([`order:${publicOrderId}`]);
+        if (orderDocId && orderDocId !== publicOrderId) rooms.add(`order:${orderDocId}`);
+        rooms.forEach((room) => {
+          io.to(room).emit('rider:location:update', locationPayload);
+          io.to(room).emit('rider:location_changed', locationPayload);
+        });
 
-        // Persist rider coordinates in Order document in Firestore
-        await updateDoc('orders', orderId, {
+        await updateDoc('orders', orderDocId, {
           'rider.lat': Number(finalLat),
           'rider.lng': Number(finalLng),
-          updatedAt: new Date().toISOString(),
+          'rider.lastLocationUpdatedAt': nowIso,
+          updatedAt: nowIso,
         }).catch((err) => console.warn('[Socket.IO] Firestore location update warn:', err.message));
+        if (typeof ack === 'function') ack({ ok: true });
       } catch (err) {
         console.error('[Socket.IO] rider location update error:', err);
+        if (typeof ack === 'function') ack({ ok: false, error: err.message });
       }
     };
 
@@ -333,14 +552,26 @@ const emitReturnCreated = (returnRequest, order = {}) => {
   io.emit('returns:refreshed', payload);
 };
 
-const emitStoreRiderLocation = (storeId, payload) => {
-  if (!io || !storeId || !payload) return;
-  io.to(`store:${storeId}`).emit('store:rider:location_changed', payload);
-  if (storeId === 'S004') {
-    io.to('store:S002').emit('store:rider:location_changed', payload);
-  } else if (storeId === 'S002') {
-    io.to('store:S004').emit('store:rider:location_changed', payload);
+const emitStoreRiderLocation = (storeIdsOrId, payload) => {
+  if (!io || !storeIdsOrId || !payload) return;
+  const rawList = Array.isArray(storeIdsOrId) || storeIdsOrId instanceof Set
+    ? Array.from(storeIdsOrId)
+    : [storeIdsOrId];
+
+  const targetRooms = new Set();
+  for (const rawId of rawList) {
+    const sid = rawId ? String(rawId).trim() : '';
+    if (!sid || sid === 'all') continue;
+    targetRooms.add(sid.startsWith('store:') ? sid : `store:${sid}`);
+    if (sid === 'S004' || sid === 'S002') {
+      targetRooms.add('store:S004');
+      targetRooms.add('store:S002');
+    }
   }
+
+  targetRooms.forEach((room) => {
+    io.to(room).emit('store:rider:location_changed', payload);
+  });
   io.to('role:superadmin').emit('store:rider:location_changed', payload);
 };
 

@@ -570,6 +570,10 @@ class _RiderDashboardScreenState extends State<RiderDashboardScreen> {
                                         if (confirmed == true && context.mounted) {
                                           await orders.rejectOrder(activeOrder.id);
                                           if (context.mounted) {
+                                            context.read<RiderLocationProvider>().startTelemetryBroadcast(
+                                                  orders.activeOrder?.orderId,
+                                                  dutyOnline: context.read<RiderAuthProvider>().isDutyOnline,
+                                                );
                                             ScaffoldMessenger.of(context).showSnackBar(
                                               const SnackBar(
                                                 content: Text('Assignment declined. Store admin notified to reassign.'),
@@ -605,16 +609,21 @@ class _RiderDashboardScreenState extends State<RiderDashboardScreen> {
                                     child: ElevatedButton.icon(
                                       onPressed: () async {
                                         final locProvider = context.read<RiderLocationProvider>();
+                                        final authProvider = context.read<RiderAuthProvider>();
                                         if (!locProvider.hasRealFix) {
                                           await locProvider.fetchCurrentPosition();
                                         }
-                                        await orders.acceptOrder(
+                                        final accepted = await orders.acceptOrder(
                                           activeOrder.id,
                                           lat: locProvider.hasRealFix ? locProvider.currentLat : null,
                                           lng: locProvider.hasRealFix ? locProvider.currentLng : null,
                                         );
-                                        if (context.mounted) {
+                                        if (accepted && context.mounted) {
                                           final target = orders.activeOrder ?? activeOrder;
+                                          locProvider.startTelemetryBroadcast(
+                                            target.orderId,
+                                            dutyOnline: authProvider.isDutyOnline,
+                                          );
                                           Navigator.of(context).push(
                                             MaterialPageRoute(builder: (_) => HubPickupScreen(order: target)),
                                           );

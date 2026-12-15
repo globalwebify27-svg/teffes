@@ -164,6 +164,27 @@ const optionalProtect = async (req, res, next) => {
   }
 };
 
+/**
+ * Verify a raw JWT access token and load the active user record.
+ * Used by both REST auth middleware and Socket.IO handshake authentication.
+ * Strictly requires a valid signed JWT (never accepts static demo token strings).
+ */
+const resolveUserFromJwt = async (token) => {
+  if (!token || typeof token !== 'string') return null;
+  const cleanToken = token.trim();
+  if (!cleanToken) return null;
+
+  const decoded = verifyAccessToken(cleanToken);
+  if (!decoded || !decoded.id) return null;
+
+  let user = await getUserById(decoded.id);
+  if (!user && decoded.email) {
+    user = await getUserByEmail(decoded.email);
+  }
+  if (!user || user.isActive === false) return null;
+  return user;
+};
+
 const restrictTo = authorize;
 
-module.exports = { protect, optionalProtect, authorize, restrictTo };
+module.exports = { protect, optionalProtect, authorize, restrictTo, resolveUserFromJwt };

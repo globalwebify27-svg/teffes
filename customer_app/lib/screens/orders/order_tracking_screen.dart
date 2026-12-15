@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:dio/dio.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:socket_io_client/socket_io_client.dart' as IO;
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/constants/api_endpoints.dart';
@@ -18,6 +19,31 @@ class OrderTrackingScreen extends StatefulWidget {
   final String orderId;
 
   const OrderTrackingScreen({super.key, required this.orderId});
+
+  /// Returns verified actual GPS coordinates for the rider, or null if unavailable.
+  /// Never synthesizes a fake midpoint along the route.
+  static LatLng? resolveActualRiderPosition({
+    double? liveLat,
+    double? liveLng,
+    double? orderRiderLat,
+    double? orderRiderLng,
+  }) {
+    final lat = liveLat ?? orderRiderLat;
+    final lng = liveLng ?? orderRiderLng;
+    if (lat == null || lng == null || lat == 0.0 || lng == 0.0) {
+      return null;
+    }
+    return LatLng(lat, lng);
+  }
+
+  /// Preserves richer `/orders/:id` details (`routePolyline`, `riderTrail`) without letting
+  /// summary list responses overwrite it with stale/trimmed fields.
+  static OrderModel? selectPreferredOrder({
+    OrderModel? detailedOrder,
+    OrderModel? listFallbackOrder,
+  }) {
+    return detailedOrder ?? listFallbackOrder;
+  }
 
   @override
   State<OrderTrackingScreen> createState() => _OrderTrackingScreenState();
@@ -35,6 +61,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> with SingleTi
   GoogleMapController? _mapController;
   double? _riderLat;
   double? _riderLng;
+  String? _riderLastUpdatedAt;
   int? _liveEtaMinutes;
   double? _liveRoadDistanceKm;
   List<LatLng>? _livePolylinePoints;
@@ -101,11 +128,13 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> with SingleTi
   Future<void> _fetchLiveOrderDetails() async {
     if (!mounted) return;
     setState(() => _isRefreshing = true);
+    var fetchedFreshDetails = false;
     try {
       final res = await _api.get(ApiEndpoints.orderDetails(widget.orderId));
       if (res.data != null && res.data['success'] == true && res.data['order'] != null) {
         if (mounted) {
           final updated = OrderModel.fromJson(res.data['order'] as Map<String, dynamic>);
+          fetchedFreshDetails = true;
           List<LatLng>? serverPolyPts;
           if (updated.routePolyline != null && updated.routePolyline!.isNotEmpty) {
             try {
@@ -115,9 +144,14 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> with SingleTi
           }
           setState(() {
             _serverOrder = updated;
+            if (updated.rider?.lastLocationUpdatedAt != null &&
+                updated.rider!.lastLocationUpdatedAt!.isNotEmpty) {
+              _riderLastUpdatedAt = updated.rider!.lastLocationUpdatedAt;
+            }
             if (_serverOrder?.rider == null || _serverOrder?.rider?.name?.trim().isEmpty == true) {
               _riderLat = null;
               _riderLng = null;
+              _riderLastUpdatedAt = null;
               _liveEtaMinutes = null;
               _liveRoadDistanceKm = null;
               _livePolylinePoints = null;
@@ -125,38 +159,46 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> with SingleTi
               _livePolylinePoints = serverPolyPts;
             }
           });
+
+          if (updated.status == 'Delivered' || updated.status == 'Cancelled') {
+            _stopFallbackPolling();
+            _socket?.disconnect();
+          }
         }
       }
 
-      // Also refresh AuthProvider's cached orders list so app memory is completely synchronized
-      if (mounted) {
+      if (!fetchedFreshDetails && mounted) {
         final auth = Provider.of<AuthProvider>(context, listen: false);
         await auth.fetchMyOrders();
-        final freshMatch = auth.myOrders.where(
-          (o) => o.orderId == widget.orderId || o.id == widget.orderId,
-        ).isNotEmpty
-            ? auth.myOrders.firstWhere((o) => o.orderId == widget.orderId || o.id == widget.orderId)
-            : null;
-        if (freshMatch != null && mounted) {
+        final freshMatch = auth.myOrders
+            .where((o) => o.orderId == widget.orderId || o.id == widget.orderId)
+            .firstOrNull;
+        final preferred = OrderTrackingScreen.selectPreferredOrder(
+          detailedOrder: _serverOrder,
+          listFallbackOrder: freshMatch,
+        );
+        if (preferred != null && mounted) {
           setState(() {
-            _serverOrder = freshMatch;
+            _serverOrder = preferred;
           });
         }
       }
     } catch (e) {
       debugPrint('[Customer Tracking] _fetchLiveOrderDetails error: $e');
-      if (mounted) {
+      if (!fetchedFreshDetails && mounted) {
         try {
           final auth = Provider.of<AuthProvider>(context, listen: false);
           await auth.fetchMyOrders();
-          final freshMatch = auth.myOrders.where(
-            (o) => o.orderId == widget.orderId || o.id == widget.orderId,
-          ).isNotEmpty
-              ? auth.myOrders.firstWhere((o) => o.orderId == widget.orderId || o.id == widget.orderId)
-              : null;
-          if (freshMatch != null && mounted) {
+          final freshMatch = auth.myOrders
+              .where((o) => o.orderId == widget.orderId || o.id == widget.orderId)
+              .firstOrNull;
+          final preferred = OrderTrackingScreen.selectPreferredOrder(
+            detailedOrder: _serverOrder,
+            listFallbackOrder: freshMatch,
+          );
+          if (preferred != null && mounted) {
             setState(() {
-              _serverOrder = freshMatch;
+              _serverOrder = preferred;
             });
           }
         } catch (_) {}
@@ -433,8 +475,12 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> with SingleTi
     final storeLng = order.storeLng ?? _defaultStoreLng;
     final custLat = order.deliveryLat ?? _defaultCustLat;
     final custLng = order.deliveryLng ?? _defaultCustLng;
-    final riderLat = _riderLat ?? order.rider?.lat ?? (storeLat + (custLat - storeLat) * 0.45);
-    final riderLng = _riderLng ?? order.rider?.lng ?? (storeLng + (custLng - storeLng) * 0.45);
+    final actualRiderPos = OrderTrackingScreen.resolveActualRiderPosition(
+      liveLat: _riderLat,
+      liveLng: _riderLng,
+      orderRiderLat: order.rider?.lat,
+      orderRiderLng: order.rider?.lng,
+    );
 
     // 1. Store Marker
     markers.add(
@@ -462,12 +508,13 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> with SingleTi
       ),
     );
 
-    // 3. Rider Marker (shown when in transit or assigned)
-    if (order.status == 'Out for Delivery' || order.rider != null) {
+    // 3. Rider Marker (ONLY rendered with verified actual GPS; never fabricated midpoint)
+    final isClosed = order.status == 'Delivered' || order.status == 'Cancelled';
+    if (!isClosed && actualRiderPos != null && (order.status == 'Out for Delivery' || order.rider != null)) {
       markers.add(
         Marker(
           markerId: const MarkerId('rider_live'),
-          position: LatLng(riderLat, riderLng),
+          position: actualRiderPos,
           icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueAzure),
           infoWindow: InfoWindow(
             title: '${order.rider?.name ?? "Delivery Rider"} (Live GPS)',
@@ -515,14 +562,23 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> with SingleTi
     return polylines;
   }
 
-  void _initSocket() {
+  Future<void> _initSocket() async {
     try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('auth_token') ?? '';
+      if (token.isEmpty) {
+        if (mounted) _startFallbackPolling();
+        return;
+      }
+
       final socketUri = ApiEndpoints.socketUrl;
       debugPrint('[Customer Tracking] Connecting to Socket.IO at $socketUri for order ${widget.orderId}');
       _socket = IO.io(
         socketUri,
         IO.OptionBuilder()
             .setTransports(['websocket', 'polling'])
+            .setAuth({'token': token})
+            .setExtraHeaders({'Authorization': 'Bearer $token'})
             .enableAutoConnect()
             .enableReconnection()
             .setReconnectionAttempts(999999)
@@ -610,6 +666,10 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> with SingleTi
               setState(() {
                 _serverOrder = directOrder;
               });
+              if (directOrder.status == 'Delivered' || directOrder.status == 'Cancelled') {
+                _stopFallbackPolling();
+                _socket?.disconnect();
+              }
             } catch (_) {}
           }
         }
@@ -678,6 +738,10 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> with SingleTi
 
   void _handleRiderLocationPayload(dynamic data) {
     if (data == null || !mounted) return;
+    final currentStatus = _serverOrder?.status;
+    if (currentStatus == 'Delivered' || currentStatus == 'Cancelled') {
+      return;
+    }
     try {
       final map = data is Map ? data : Map<String, dynamic>.from(data);
       final lat = (map['latitude'] ?? map['lat'] as num?)?.toDouble();
@@ -688,6 +752,7 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> with SingleTi
         if (m != null) eta = int.tryParse(m.group(0)!);
       }
       final dist = (map['roadDistanceKm'] as num?)?.toDouble();
+      final tsStr = map['timestamp']?.toString();
       final encodedPoly = map['polyline']?.toString() ?? '';
       List<LatLng>? decodedPoly;
       if (encodedPoly.isNotEmpty) {
@@ -698,16 +763,19 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> with SingleTi
       }
 
       setState(() {
-        if (lat != null && lng != null) {
+        if (lat != null && lng != null && lat != 0.0 && lng != 0.0) {
           _riderLat = lat;
           _riderLng = lng;
+          _riderLastUpdatedAt = (tsStr != null && tsStr.isNotEmpty)
+              ? tsStr
+              : DateTime.now().toIso8601String();
         }
         if (eta != null) _liveEtaMinutes = eta;
         if (dist != null) _liveRoadDistanceKm = dist;
         if (decodedPoly != null) _livePolylinePoints = decodedPoly;
       });
 
-      if (_mapController != null && lat != null && lng != null) {
+      if (_mapController != null && lat != null && lng != null && lat != 0.0 && lng != 0.0) {
         _mapController?.animateCamera(
           CameraUpdate.newLatLng(LatLng(lat, lng)),
         );
@@ -1305,15 +1373,53 @@ class _OrderTrackingScreenState extends State<OrderTrackingScreen> with SingleTi
                                 width: 8,
                                 height: 8,
                                 decoration: BoxDecoration(
-                                  color: _socketConnected ? AppColors.hygieneEmerald : Colors.amber.shade700,
+                                  color: OrderTrackingScreen.resolveActualRiderPosition(
+                                                liveLat: _riderLat,
+                                                liveLng: _riderLng,
+                                                orderRiderLat: order.rider?.lat,
+                                                orderRiderLng: order.rider?.lng,
+                                              ) !=
+                                              null &&
+                                          _socketConnected
+                                      ? AppColors.hygieneEmerald
+                                      : Colors.amber.shade700,
                                   shape: BoxShape.circle,
                                 ),
                               ),
                               const SizedBox(width: 6),
                               Text(
-                                status == 'Out for Delivery'
-                                    ? 'Live GPS · ${_liveEtaMinutes ?? order.remainingTransitMinutes ?? 12} min'
-                                    : 'Live Order · $status',
+                                () {
+                                  final hasPos = OrderTrackingScreen.resolveActualRiderPosition(
+                                        liveLat: _riderLat,
+                                        liveLng: _riderLng,
+                                        orderRiderLat: order.rider?.lat,
+                                        orderRiderLng: order.rider?.lng,
+                                      ) !=
+                                      null;
+                                  if (!hasPos) {
+                                    return 'Waiting for Rider GPS…';
+                                  }
+                                  String? gpsTime;
+                                  final tsRaw = _riderLastUpdatedAt ?? order.rider?.lastLocationUpdatedAt;
+                                  if (tsRaw != null && tsRaw.isNotEmpty) {
+                                    final dt = DateTime.tryParse(tsRaw)?.toLocal();
+                                    if (dt != null) {
+                                      final h = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+                                      final m = dt.minute.toString().padLeft(2, '0');
+                                      final ap = dt.hour >= 12 ? 'pm' : 'am';
+                                      gpsTime = '$h:$m $ap';
+                                    }
+                                  }
+                                  if (status == 'Out for Delivery') {
+                                    final etaTxt = '${_liveEtaMinutes ?? order.remainingTransitMinutes ?? 12} min';
+                                    return gpsTime != null
+                                        ? 'Live GPS ($gpsTime) · $etaTxt'
+                                        : 'Live GPS · $etaTxt';
+                                  }
+                                  return gpsTime != null
+                                      ? 'Live Order · $status ($gpsTime)'
+                                      : 'Live Order · $status';
+                                }(),
                                 style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 10, color: AppColors.textPrimary),
                               ),
                             ],

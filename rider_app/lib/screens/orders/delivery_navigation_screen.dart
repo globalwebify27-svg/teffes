@@ -6,12 +6,13 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_dimensions.dart';
 import '../../models/rider_order_model.dart';
+import '../../providers/rider_auth_provider.dart';
 import '../../providers/rider_location_provider.dart';
 import '../auth/location_permission_screen.dart';
 import 'doorstep_delivery_screen.dart';
 import 'rider_order_details_screen.dart';
 
-class DeliveryNavigationScreen extends StatelessWidget {
+class DeliveryNavigationScreen extends StatefulWidget {
   final RiderOrder order;
 
   const DeliveryNavigationScreen({super.key, required this.order});
@@ -43,6 +44,38 @@ class DeliveryNavigationScreen extends StatelessWidget {
       distanceLabel: distText,
       etaLabel: 'ETA: ~$mins ${mins == 1 ? 'min' : 'mins'}',
     );
+  }
+
+  @override
+  State<DeliveryNavigationScreen> createState() => _DeliveryNavigationScreenState();
+}
+
+class _DeliveryNavigationScreenState extends State<DeliveryNavigationScreen> {
+  RiderOrder get order => widget.order;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncOrderTelemetry();
+  }
+
+  @override
+  void didUpdateWidget(covariant DeliveryNavigationScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.order.orderId != widget.order.orderId) {
+      _syncOrderTelemetry();
+    }
+  }
+
+  void _syncOrderTelemetry() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final dutyOnline = context.read<RiderAuthProvider>().isDutyOnline;
+      context.read<RiderLocationProvider>().startTelemetryBroadcast(
+            widget.order.orderId,
+            dutyOnline: dutyOnline,
+          );
+    });
   }
 
   Future<void> _callCustomer(BuildContext context) async {
@@ -161,11 +194,7 @@ class DeliveryNavigationScreen extends StatelessWidget {
       return const LocationPermissionScreen();
     }
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<RiderLocationProvider>().startTelemetryBroadcast(order.orderId);
-    });
-
-    final routeMetrics = computeRouteMetrics(
+    final routeMetrics = DeliveryNavigationScreen.computeRouteMetrics(
       hasFix: locationProvider.hasRealFix,
       riderLat: locationProvider.latitude,
       riderLng: locationProvider.longitude,

@@ -92,19 +92,18 @@ class _MainShellScreenState extends State<MainShellScreen> with WidgetsBindingOb
       if (!gpsOk || !mounted) return;
 
       if (auth.isDutyOnline) {
-        loc.startTelemetryBroadcast(orders.activeOrder?.orderId, dutyOnline: true);
-        if (orders.activeOrder == null) {
-          await orders.fetchDashboard();
-          if (!mounted) return;
+        await orders.fetchDashboard();
+        if (!mounted) return;
 
-          if (orders.activeOrder == null && orders.availableOrders.isNotEmpty) {
-            final pending = orders.availableOrders.where((o) => !o.isInTransit).toList();
-            if (pending.isNotEmpty) {
-              final first = pending.first;
-              if (_lastAlertOrderId != first.id) {
-                _lastAlertOrderId = first.id;
-                NewOrderAlertSheet.show(context, first);
-              }
+        loc.startTelemetryBroadcast(orders.activeOrder?.orderId, dutyOnline: true);
+
+        if (orders.activeOrder == null && orders.availableOrders.isNotEmpty) {
+          final pending = orders.availableOrders.where((o) => !o.isInTransit).toList();
+          if (pending.isNotEmpty) {
+            final first = pending.first;
+            if (_lastAlertOrderId != first.id) {
+              _lastAlertOrderId = first.id;
+              NewOrderAlertSheet.show(context, first);
             }
           }
         }

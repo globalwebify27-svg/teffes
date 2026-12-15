@@ -1,4 +1,5 @@
 import api from "./api";
+import { reconnectSocketWithAuth } from "./socket";
 
 export interface User {
   id: string;
@@ -18,6 +19,7 @@ export interface User {
 export const saveAuth = (accessToken: string, user: User) => {
   localStorage.setItem("accessToken", accessToken);
   localStorage.setItem("user", JSON.stringify(user));
+  reconnectSocketWithAuth();
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("teffes:user_updated", { detail: user }));
   }
@@ -36,6 +38,7 @@ export const updateUserInStorage = (updatedFields: Partial<User>): User | null =
 export const clearAuth = () => {
   localStorage.removeItem("accessToken");
   localStorage.removeItem("user");
+  reconnectSocketWithAuth();
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("teffes:user_updated", { detail: null }));
   }
