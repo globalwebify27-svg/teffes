@@ -23,6 +23,9 @@ const REFRESH_COOKIE_OPTIONS = {
   path: '/api/auth',
 };
 
+const MAX_REFRESH_SESSIONS = 8;
+const REFRESH_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
 const hashRefreshTokenForStorage = async (token) => {
   const sha256Hex = crypto.createHash('sha256').update(token).digest('hex');
   const salt = await bcrypt.genSalt(10);
@@ -36,20 +39,54 @@ const verifyStoredRefreshToken = async (rawToken, storedHash) => {
   return bcrypt.compare(rawToken, storedHash);
 };
 
+const pruneExpiredRefreshSessions = (sessions, nowMs = Date.now()) => {
+  if (!Array.isArray(sessions)) return [];
+  return sessions.filter((s) => {
+    if (!s || !s.hash) return false;
+    if (s.expiresAt && new Date(s.expiresAt).getTime() <= nowMs) return false;
+    return true;
+  });
+};
+
 /**
- * Helper: Create token pair, persist hashed refresh token, and set cookie (Pure Firestore)
+ * Helper: Create token pair, persist session-scoped hashed refresh token (supports multi-tab/multi-device),
+ * and set cookie (Pure Firestore).
  */
-const issueTokenPair = async (user, res) => {
+const issueTokenPair = async (user, res, options = {}) => {
+  const { revokeJti = null } = options;
   const userId = String(user.id || user._id);
   const accessToken = signAccessToken({ id: userId, role: user.role });
   const refreshToken = signRefreshToken({ id: userId });
 
+  const jwt = require('jsonwebtoken');
+  const decodedNew = jwt.decode(refreshToken) || {};
+  const newJti = decodedNew.jti || crypto.randomUUID();
+  const expiresAtIso = decodedNew.exp
+    ? new Date(decodedNew.exp * 1000).toISOString()
+    : new Date(Date.now() + REFRESH_TTL_MS).toISOString();
+
   // Pre-hash full JWT with SHA-256 before bcrypt so >72-byte signature/jti changes are never truncated
   const hashedRefreshToken = await hashRefreshTokenForStorage(refreshToken);
-  const now = new Date().toISOString();
+  const nowMs = Date.now();
+  const now = new Date(nowMs).toISOString();
+
+  let sessions = pruneExpiredRefreshSessions(user.refreshTokens, nowMs);
+  if (revokeJti) {
+    sessions = sessions.filter((s) => s.jti !== revokeJti);
+  }
+  sessions.push({
+    jti: newJti,
+    hash: hashedRefreshToken,
+    createdAt: now,
+    expiresAt: expiresAtIso,
+  });
+  if (sessions.length > MAX_REFRESH_SESSIONS) {
+    sessions = sessions.slice(sessions.length - MAX_REFRESH_SESSIONS);
+  }
 
   await updateDoc('users', userId, {
     refreshToken: hashedRefreshToken,
+    refreshTokens: sessions,
     lastLoginAt: now,
     updatedAt: now,
   }).catch(() => {});
@@ -331,16 +368,44 @@ const refreshTokenHandler = async (req, res, next) => {
     const decoded = verifyRefreshToken(token);
     const user = await getUserById(decoded.id);
 
-    if (!user || !user.refreshToken) {
+    if (!user || user.isActive === false) {
       return res.status(401).json({ success: false, message: 'Invalid refresh token' });
     }
 
-    const isValid = await verifyStoredRefreshToken(token, user.refreshToken);
+    const activeSessions = pruneExpiredRefreshSessions(user.refreshTokens);
+    let matchedJti = null;
+    let isValid = false;
+
+    if (activeSessions.length > 0) {
+      if (decoded.jti) {
+        const match = activeSessions.find((s) => s.jti === decoded.jti);
+        if (match && (await verifyStoredRefreshToken(token, match.hash))) {
+          isValid = true;
+          matchedJti = match.jti;
+        }
+      } else {
+        for (const s of activeSessions) {
+          if (await verifyStoredRefreshToken(token, s.hash)) {
+            isValid = true;
+            matchedJti = s.jti;
+            break;
+          }
+        }
+      }
+    }
+
+    // Backward-compatibility check for users holding a legacy single scalar refreshToken
+    if (!isValid && activeSessions.length === 0 && user.refreshToken) {
+      isValid = await verifyStoredRefreshToken(token, user.refreshToken);
+    }
+
     if (!isValid) {
       return res.status(401).json({ success: false, message: 'Refresh token mismatch' });
     }
 
-    const { accessToken, refreshToken } = await issueTokenPair(user, res);
+    const { accessToken, refreshToken } = await issueTokenPair(user, res, {
+      revokeJti: matchedJti,
+    });
     res.status(200).json({ success: true, accessToken, refreshToken });
   } catch (error) {
     if (error.name === 'TokenExpiredError') {
@@ -358,9 +423,32 @@ const refreshTokenHandler = async (req, res, next) => {
  */
 const logoutHandler = async (req, res, next) => {
   try {
-    const userId = String(req.user?.id || req.user?._id);
+    const userId = String(req.user?.id || req.user?._id || '');
+    const rawRefresh = req.cookies?.refreshToken || req.body?.refreshToken || '';
+    const allSessions = Boolean(req.body?.allSessions);
+
     if (userId) {
-      await updateDoc('users', userId, { refreshToken: null, updatedAt: new Date().toISOString() }).catch(() => {});
+      const now = new Date().toISOString();
+      if (!allSessions && rawRefresh && typeof rawRefresh === 'string') {
+        const jwt = require('jsonwebtoken');
+        const decoded = jwt.decode(rawRefresh) || {};
+        const userDoc = await getUserById(userId).catch(() => null);
+        const existingSessions = pruneExpiredRefreshSessions(userDoc?.refreshTokens);
+        const remaining = decoded.jti
+          ? existingSessions.filter((s) => s.jti !== decoded.jti)
+          : [];
+        await updateDoc('users', userId, {
+          refreshTokens: remaining,
+          refreshToken: remaining.length > 0 ? remaining[remaining.length - 1].hash : null,
+          updatedAt: now,
+        }).catch(() => {});
+      } else {
+        await updateDoc('users', userId, {
+          refreshTokens: [],
+          refreshToken: null,
+          updatedAt: now,
+        }).catch(() => {});
+      }
     }
     res.clearCookie('refreshToken', { path: '/api/auth' });
     res.status(200).json({ success: true, message: 'Logged out successfully' });
@@ -486,6 +574,8 @@ const changePasswordHandler = async (req, res, next) => {
     const hashedPassword = await bcrypt.hash(newPassword, salt);
     await updateDoc('users', userId, {
       password: hashedPassword,
+      refreshTokens: [],
+      refreshToken: null,
       updatedAt: new Date().toISOString(),
     });
 
@@ -609,6 +699,8 @@ const resetPasswordHandler = async (req, res, next) => {
     const hashedPassword = await bcrypt.hash(newPassword, salt);
     await updateDoc('users', user.id || user._id, {
       password: hashedPassword,
+      refreshTokens: [],
+      refreshToken: null,
       resetPasswordOtp: null,
       resetPasswordExpire: null,
       updatedAt: new Date().toISOString(),

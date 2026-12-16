@@ -3631,7 +3631,9 @@ function ProductsStockTab() {
 
   const fetchProducts = (showSpinner = true) => {
     if (showSpinner) setLoading(true);
-    api.get<{ success: boolean; products: any[] }>("/products?limit=500&all=true")
+    const storeId = getStoredUser()?.storeId;
+    const storeParam = storeId && storeId !== "all" ? `&storeId=${encodeURIComponent(storeId)}` : "";
+    api.get<{ success: boolean; products: any[] }>(`/products?limit=500&all=true${storeParam}`)
       .then(res => {
         if (res.data.success) {
           setProducts(res.data.products || []);
@@ -3670,8 +3672,8 @@ function ProductsStockTab() {
       await api.put(`/products/${id}`, { inStock: !currentStock });
       toast.success(!currentStock ? "Product marked in stock" : "Product marked out of stock", "Stock Updated");
       fetchProducts(false);
-    } catch (err) {
-      toast.error("Failed to toggle stock status", "Stock Error");
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || "Failed to toggle stock status", "Cannot Mark Available");
     }
   };
 

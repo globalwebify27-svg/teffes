@@ -9,6 +9,7 @@ import 'package:rider_app/providers/rider_orders_provider.dart';
 import 'package:rider_app/screens/auth/login_screen.dart';
 import 'package:rider_app/screens/orders/delivery_navigation_screen.dart';
 import 'package:rider_app/screens/orders/doorstep_delivery_screen.dart';
+import 'package:rider_app/screens/orders/rider_order_details_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -200,6 +201,38 @@ void main() {
       final remaining = await RiderGpsQueueHelper.load(prefs);
       expect(remaining.length, 1);
       expect(remaining.first['orderId'], 'TEF-NEXT');
+    });
+  });
+
+  group('RiderOrderDetailsScreen & RiderOrderModel dynamic payout/address/payment', () {
+    test('respects 0 earning, avoids hardcoded Harmu Road & Razorpay labels, and normalizes Out for Delivery status', () {
+      final zeroPayOnlineOrder = RiderOrderModel.fromJson({
+        '_id': 'ORD-ZERO-1',
+        'orderId': 'TEF-180001541',
+        'status': 'Out for Delivery',
+        'amount': 565,
+        'riderEarning': 0,
+        'paymentMethod': 'Online Payment (PayU)',
+        'storeName': "TeFFe's — Kishore Ganj",
+        'customer': {'name': 'Deepa Kumari', 'phone': '9631596897', 'address': 'Ratu Road'},
+        'items': [],
+      });
+
+      expect(zeroPayOnlineOrder.riderEarning, 0.0);
+      expect(zeroPayOnlineOrder.storeAddress, isEmpty);
+      expect(RiderOrderDetailsScreen.normalizeStatusKey(zeroPayOnlineOrder.status), 'OUT FOR DELIVERY');
+      expect(RiderOrderDetailsScreen.formatPaymentLabel(zeroPayOnlineOrder), 'Online Payment (PayU)');
+      expect(RiderOrderDetailsScreen.formatPaymentLabel(zeroPayOnlineOrder), isNot(contains('Razorpay')));
+
+      final missingEarningOrder = RiderOrderModel.fromJson({
+        '_id': 'ORD-MISS-1',
+        'orderId': 'TEF-MISS-1',
+        'status': 'Ready',
+        'amount': 200,
+        'customer': {'name': 'Test', 'phone': ''},
+        'items': [],
+      });
+      expect(missingEarningOrder.riderEarning, 0.0);
     });
   });
 }

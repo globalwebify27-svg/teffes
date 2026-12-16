@@ -2196,14 +2196,17 @@ function ProductsTab() {
     try {
       try {
         await api.put(`/super-admin/products/${id}`, { inStock: !current });
-      } catch (_) {
+      } catch (primaryErr: any) {
+        if (primaryErr?.response?.status && primaryErr.response.status !== 404) {
+          throw primaryErr;
+        }
         await api.put(`/products/${id}`, { inStock: !current });
       }
       setProducts(prev => prev.map(item => ((item.id || item._id) === id ? { ...item, inStock: !current } : item)));
       toast.success(`Product stock status updated to ${!current ? 'In Stock' : 'Out of Stock'}`, "Stock Updated");
       fetchProds(false);
     } catch (err: any) {
-      toast.error(err.response?.data?.message || "Failed to toggle status", "Toggle Stock Error");
+      toast.error(err?.response?.data?.message || "Failed to toggle status", "Cannot Mark In Stock");
     } finally {
       setTogglingId(null);
     }

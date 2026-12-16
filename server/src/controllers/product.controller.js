@@ -3,6 +3,8 @@
  * Zero dependency on MongoDB. Full Super Admin CRUD + Public Catalog endpoints.
  */
 
+const { getDoc, queryDocs, createDoc } = require('../lib/firestore');
+
 const {
   getAllCategories,
   getActiveCategories,
@@ -19,6 +21,67 @@ const {
   updateProduct: updateProductFirestore,
   deleteProduct: deleteProductFirestore,
 } = require('../services/firestore/product.firestore.service');
+
+const storesMatchForStockCheck = (a, b) => {
+  const s1 = String(a || '').trim();
+  const s2 = String(b || '').trim();
+  if (!s1 || !s2) return false;
+  if (s1 === s2) return true;
+  return (s1 === 'S002' || s1 === 'S004') && (s2 === 'S002' || s2 === 'S004');
+};
+
+const validateInventoryForInStock = async (productId, user) => {
+  const cleanId = String(productId || '').trim();
+  if (!cleanId) return { ok: true };
+
+  const productDoc = await getDoc('products', cleanId).catch(() => null);
+  const prodNameLower = String(productDoc?.name || '').toLowerCase().trim();
+
+  let matchedInv = await queryDocs('inventory', (ref) => ref.where('itemId', '==', cleanId)).catch(() => []);
+  if (!Array.isArray(matchedInv) || matchedInv.length === 0) {
+    const allInv = await queryDocs('inventory').catch(() => []);
+    if (Array.isArray(allInv) && allInv.length > 0) {
+      matchedInv = allInv.filter((inv) => {
+        if (!inv) return false;
+        const itemMatch = inv.itemId && String(inv.itemId).trim() === cleanId;
+        const suffixMatch = inv.id && String(inv.id).endsWith(`_${cleanId}`);
+        const nameMatch = prodNameLower && inv.item && String(inv.item).toLowerCase().trim() === prodNameLower;
+        return itemMatch || suffixMatch || nameMatch;
+      });
+    }
+  }
+
+  const role = String(user?.role || '').toLowerCase();
+  const userStoreId = String(user?.storeId || '').trim();
+
+  if (role === 'storeadmin' && userStoreId && userStoreId !== 'all') {
+    const storeInv = (matchedInv || []).filter((inv) => storesMatchForStockCheck(inv.storeId, userStoreId));
+    let storeHasInventory = storeInv.length > 0;
+    if (!storeHasInventory) {
+      const anyForStore = await queryDocs('inventory', (ref) => ref.where('storeId', '==', userStoreId)).catch(() => []);
+      storeHasInventory = Array.isArray(anyForStore) && anyForStore.length > 0;
+    }
+
+    if (storeHasInventory && !storeInv.some((inv) => Number(inv.stock) > 0)) {
+      return {
+        ok: false,
+        message:
+          'Cannot mark as Available — Fresh Inventory is currently 0 kg. Please add Fresh Stock (or transfer from De-Freeze) in Product & Stock first.',
+      };
+    }
+    return { ok: true };
+  }
+
+  if (Array.isArray(matchedInv) && matchedInv.length > 0 && !matchedInv.some((inv) => Number(inv.stock) > 0)) {
+    return {
+      ok: false,
+      message:
+        'Cannot mark In Stock — Fresh Inventory is 0 kg in all stores. Please ask Store Admin to add stock in Inventory first.',
+    };
+  }
+
+  return { ok: true };
+};
 
 /**
  * GET /api/categories
@@ -110,7 +173,7 @@ const deleteCategory = async (req, res, next) => {
  */
 const getProducts = async (req, res, next) => {
   try {
-    const { category, search, bestseller, sort, limit = 50, page = 1, all } = req.query;
+    const { category, search, bestseller, sort, limit = 50, page = 1, all, storeId } = req.query;
 
     const options = {
       all: all === 'true' || all === true,
@@ -120,6 +183,9 @@ const getProducts = async (req, res, next) => {
       sort: sort || 'bestseller',
       limit: parseInt(limit, 10) || 50,
       page: parseInt(page, 10) || 1,
+      ...(storeId && String(storeId).trim() && String(storeId).trim() !== 'all'
+        ? { storeId: String(storeId).trim() }
+        : {}),
     };
 
     const result = await getProductsFirestore(options);
@@ -302,6 +368,19 @@ const updateProduct = async (req, res, next) => {
     }
     if (typeof updates.isRecommended !== 'undefined') {
       updates.isRecommended = updates.isRecommended === true || updates.isRecommended === 'true';
+    }
+    if (typeof updates.inStock !== 'undefined') {
+      updates.inStock = updates.inStock === true || updates.inStock === 'true';
+      if (updates.inStock === true) {
+        const stockCheck = await validateInventoryForInStock(id, req.user);
+        if (!stockCheck.ok) {
+          return res.status(400).json({
+            success: false,
+            code: 'ZERO_INVENTORY_STOCK',
+            message: stockCheck.message,
+          });
+        }
+      }
     }
 
     const product = await updateProductFirestore(id, updates);

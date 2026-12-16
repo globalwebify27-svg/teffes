@@ -102,6 +102,19 @@ api.interceptors.response.use(
       isRefreshing = true;
 
       try {
+        // If another browser tab just refreshed accessToken into localStorage, reuse it directly
+        const currentStoredToken =
+          typeof window !== "undefined" ? localStorage.getItem("accessToken") : null;
+        const sentAuthHeader = String(originalRequest.headers?.Authorization || "");
+        const sentToken = sentAuthHeader.startsWith("Bearer ") ? sentAuthHeader.slice(7) : "";
+        if (currentStoredToken && sentToken && currentStoredToken !== sentToken) {
+          processQueue(null, currentStoredToken);
+          if (originalRequest.headers) {
+            originalRequest.headers.Authorization = `Bearer ${currentStoredToken}`;
+          }
+          return api(originalRequest);
+        }
+
         const { data: refreshData } = await api.post<{ accessToken: string }>(
           "/auth/refresh"
         );
