@@ -162,8 +162,156 @@ async function getRoadDistanceAndDuration(origin, destination, options = {}) {
   return fallbackResult;
 }
 
+const PLUS_CODE_REGEX = /^[23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,4}$/i;
+const LEADING_PLUS_CODE_REGEX = /^[23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,4}(?:,\s*|\s+)/i;
+
+function isPlusCodeToken(val) {
+  return Boolean(val && PLUS_CODE_REGEX.test(String(val).trim()));
+}
+
+function stripLeadingPlusCode(formatted) {
+  const raw = String(formatted || '').trim();
+  if (!raw) return '';
+  const stripped = raw.replace(LEADING_PLUS_CODE_REGEX, '').trim();
+  return stripped || raw;
+}
+
+function parseGoogleReverseGeocodeResponse(data, latitude, longitude) {
+  if (!data || data.status !== 'OK' || !Array.isArray(data.results) || data.results.length === 0) {
+    return null;
+  }
+
+  let streetNumber = '';
+  let premise = '';
+  let subpremise = '';
+  let establishment = '';
+  let route = '';
+  let neighborhood = '';
+  let sublocality2 = '';
+  let sublocality1 = '';
+  let admin4 = '';
+  let admin3 = '';
+  let city = '';
+  let state = '';
+  let pincode = '';
+
+  // Scan results from most specific to broader levels without overwriting a more specific component
+  for (const res of data.results) {
+    for (const component of res.address_components || []) {
+      const types = component.types || [];
+      const val = String(component.long_name || '').trim();
+      if (!val || types.includes('plus_code') || isPlusCodeToken(val)) continue;
+
+      if (!subpremise && types.includes('subpremise')) subpremise = val;
+      if (!premise && types.includes('premise')) premise = val;
+      if (!establishment && (types.includes('establishment') || types.includes('point_of_interest'))) {
+        establishment = val;
+      }
+      if (!streetNumber && types.includes('street_number')) streetNumber = val;
+      if (!route && types.includes('route')) route = val;
+      if (!neighborhood && (types.includes('neighborhood') || types.includes('colloquial_area'))) {
+        neighborhood = val;
+      }
+      if (!sublocality2 && (types.includes('sublocality_level_2') || types.includes('sublocality_level_3'))) {
+        sublocality2 = val;
+      }
+      if (!sublocality1 && (types.includes('sublocality_level_1') || types.includes('sublocality'))) {
+        sublocality1 = val;
+      }
+      if (!city && types.includes('locality')) city = val;
+      if (!admin4 && types.includes('administrative_area_level_4')) admin4 = val;
+      if (!admin3 && (types.includes('administrative_area_level_3') || types.includes('administrative_area_level_2'))) {
+        admin3 = val;
+      }
+      if (!state && types.includes('administrative_area_level_1')) state = val;
+      if (!pincode && types.includes('postal_code')) pincode = val;
+    }
+  }
+
+  const resolvedCity = city || admin3 || 'Ranchi';
+  const resolvedState = state || 'Jharkhand';
+  const resolvedPincode = pincode || '834001';
+  const resolvedLocality =
+    sublocality1 ||
+    neighborhood ||
+    sublocality2 ||
+    admin4 ||
+    (admin3 && admin3.toLowerCase() !== resolvedCity.toLowerCase() ? admin3 : '') ||
+    resolvedCity;
+
+  const streetParts = [];
+  const seen = new Set();
+  const pushUnique = (target, val) => {
+    const clean = String(val || '').trim();
+    if (!clean || isPlusCodeToken(clean)) return;
+    const norm = clean.toLowerCase();
+    if (seen.has(norm)) return;
+    seen.add(norm);
+    target.push(clean);
+  };
+
+  pushUnique(streetParts, subpremise);
+  pushUnique(streetParts, premise);
+  pushUnique(streetParts, establishment);
+  if (streetNumber && route) {
+    pushUnique(streetParts, `${streetNumber} ${route}`);
+  } else {
+    pushUnique(streetParts, streetNumber);
+    pushUnique(streetParts, route);
+  }
+
+  const areaParts = [];
+  pushUnique(areaParts, neighborhood);
+  pushUnique(areaParts, sublocality2);
+  pushUnique(areaParts, sublocality1);
+  if (areaParts.length === 0) {
+    pushUnique(areaParts, admin4);
+    if (admin3 && admin3.toLowerCase() !== resolvedCity.toLowerCase()) {
+      pushUnique(areaParts, admin3);
+    }
+  }
+
+  let line1Parts = [...streetParts, ...areaParts];
+  // Never leave a bare numeric house/plot token like "113" as the entire addressLine
+  const joinedPreview = line1Parts.join(', ').trim();
+  if (!joinedPreview || /^\d+[a-z]?$/i.test(joinedPreview)) {
+    if (joinedPreview && resolvedCity && !seen.has(resolvedCity.toLowerCase())) {
+      line1Parts.push(resolvedCity);
+    } else if (!joinedPreview && resolvedLocality) {
+      line1Parts.push(resolvedLocality);
+    }
+  }
+
+  const preferredFormatted =
+    data.results.find((r) => !isPlusCodeToken((r.formatted_address || '').split(',')[0]))?.formatted_address ||
+    stripLeadingPlusCode(data.results[0].formatted_address);
+
+  let line1 = line1Parts.join(', ').trim();
+  if (!line1) {
+    const firstNonPlusSegment = String(preferredFormatted || '')
+      .split(',')
+      .map((s) => s.trim())
+      .find((s) => s && !isPlusCodeToken(s) && !/^\d+[a-z]?$/i.test(s));
+    line1 = firstNonPlusSegment || resolvedLocality || 'Current Location';
+  }
+
+  return {
+    success: true,
+    addressLine: line1,
+    locality: resolvedLocality,
+    city: resolvedCity,
+    state: resolvedState,
+    pincode: resolvedPincode,
+    formattedAddress: preferredFormatted || `${line1}, ${resolvedCity}, ${resolvedState} ${resolvedPincode}, India`,
+    latitude,
+    longitude,
+    provider: 'google',
+  };
+}
+
 /**
- * Google Reverse Geocoding API: converts lat/lng coordinates into a structured address.
+ * Google Reverse Geocoding API: converts lat/lng coordinates into a structured English address.
+ * Strictly uses Google Maps Geocoding API (no OpenStreetMap/Nominatim fallback).
  */
 async function reverseGeocode(lat, lng) {
   const latitude = Number(lat);
@@ -176,106 +324,34 @@ async function reverseGeocode(lat, lng) {
   const apiKey = getApiKey();
 
   if (apiKey && !apiKey.includes('placeholder') && !apiKey.includes('your_')) {
-    try {
-      const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${latitude},${longitude}&key=${apiKey}&language=en`;
-      const response = await fetch(url);
-      if (response.ok) {
-        const data = await response.json();
-        if (data.status === 'OK' && data.results && data.results.length > 0) {
-          const result = data.results[0];
-          let line1 = '';
-          let locality = '';
-          let city = 'Ranchi';
-          let state = 'Jharkhand';
-          let pincode = '834001';
-
-          for (const component of result.address_components) {
-            const types = component.types;
-            if (types.includes('premise') || types.includes('subpremise') || types.includes('route')) {
-              line1 = line1 ? `${line1}, ${component.long_name}` : component.long_name;
-            }
-            if (types.includes('sublocality') || types.includes('neighborhood')) {
-              locality = component.long_name;
-            }
-            if (types.includes('locality')) {
-              city = component.long_name;
-            }
-            if (types.includes('administrative_area_level_1')) {
-              state = component.long_name;
-            }
-            if (types.includes('postal_code')) {
-              pincode = component.long_name;
-            }
+    const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${latitude},${longitude}&key=${apiKey}&language=en`;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
+        if (response.ok) {
+          const data = await response.json();
+          const parsed = parseGoogleReverseGeocodeResponse(data, latitude, longitude);
+          if (parsed) return parsed;
+          if (data?.status && !['UNKNOWN_ERROR', 'OVER_QUERY_LIMIT'].includes(data.status)) {
+            console.warn('[Google Geocode] Non-OK status:', data.status, data.error_message || '');
+            break;
           }
-
-          if (!line1 && locality) line1 = locality;
-          if (!line1) line1 = result.formatted_address.split(',')[0] || 'Current Location';
-
-          return {
-            success: true,
-            addressLine: line1,
-            locality: locality || city,
-            city,
-            state,
-            pincode,
-            formattedAddress: result.formatted_address,
-            latitude,
-            longitude,
-            provider: 'google',
-          };
         }
+      } catch (err) {
+        console.warn(`[Google Geocode] Attempt ${attempt} failed:`, err.message);
       }
-    } catch (err) {
-      console.warn('[Google Geocode] API request failed:', err.message);
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, 300));
+      }
     }
   }
 
-  // Try OpenStreetMap Nominatim (Free, highly accurate reverse geocoder for all coordinates)
-  try {
-    const nominatimUrl = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&zoom=18&addressdetails=1`;
-    const nomRes = await fetch(nominatimUrl, {
-      headers: { 'User-Agent': 'TeffesApp/1.0 (contact@teffes.com)' },
-    });
-    if (nomRes.ok) {
-      const nomData = await nomRes.json();
-      if (nomData && nomData.address) {
-        const addr = nomData.address;
-        const locality = addr.suburb || addr.neighbourhood || addr.residential || addr.city_district || addr.county || addr.city || 'Current Location';
-        const road = addr.road || addr.street || locality;
-        const city = addr.city || addr.town || addr.village || addr.state_district || 'Ranchi';
-        const state = addr.state || 'Jharkhand';
-        const pincode = addr.postcode || '834001';
-
-        return {
-          success: true,
-          addressLine: road,
-          locality,
-          city,
-          state,
-          pincode,
-          formattedAddress: nomData.display_name || `${locality}, ${city}, ${pincode}`,
-          latitude,
-          longitude,
-          provider: 'nominatim',
-        };
-      }
-    }
-  } catch (nomErr) {
-    console.warn('[Nominatim Geocode] Request failed:', nomErr.message);
-  }
-
-  // Graceful generic fallback if offline
   return {
-    success: true,
-    addressLine: 'Current Location',
-    locality: 'Current Location',
-    city: 'Ranchi',
-    state: 'Jharkhand',
-    pincode: '834001',
-    formattedAddress: 'Current Location, Ranchi, Jharkhand',
+    success: false,
+    message: 'Unable to fetch address from Google Maps right now. Please try again or enter your address manually.',
     latitude,
     longitude,
-    provider: 'fallback',
+    provider: 'google_unavailable',
   };
 }
 
@@ -992,6 +1068,7 @@ async function geocodePincodeOrAddress({ pincode = '', address = '', city = '' }
 module.exports = {
   getRoadDistanceAndDuration,
   reverseGeocode,
+  parseGoogleReverseGeocodeResponse,
   placesAutocomplete,
   getPlaceDetails,
   geocodePincodeOrAddress,

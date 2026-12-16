@@ -81,5 +81,50 @@ void main() {
       expect((geo['latitude'] as double) < 23.35, true);
       expect((geo['longitude'] as double) < 85.30, true);
     });
+
+    test('AddressModel.fullAddress avoids duplicate city/line2 and preserves clean GPS format', () {
+      final legacyDup = AddressModel(
+        id: 'gps-1',
+        tag: 'Doranda',
+        line1: '113, Namkum',
+        line2: 'Ranchi',
+        city: 'Ranchi',
+        pincode: '834010',
+      );
+      expect(legacyDup.fullAddress, '113, Namkum, Ranchi, 834010');
+
+      final cleanGoogle = AddressModel(
+        id: 'gps-2',
+        tag: 'Doranda',
+        line1: "Forest Officers' Colony, Doranda",
+        line2: null,
+        city: 'Ranchi',
+        pincode: '834002',
+      );
+      expect(cleanGoogle.fullAddress, "Forest Officers' Colony, Doranda, Ranchi, 834002");
+
+      final line1HasCity = AddressModel(
+        id: 'gps-3',
+        tag: 'Ranchi',
+        line1: '113, Ranchi',
+        line2: null,
+        city: 'Ranchi',
+        pincode: '834010',
+      );
+      expect(line1HasCity.fullAddress, '113, Ranchi, 834010');
+
+      final directGoogleFormatted = AddressModel(
+        id: 'gps-4',
+        tag: 'Doranda',
+        line1: "Forest Officers' Colony, Doranda",
+        city: 'Ranchi',
+        pincode: '834002',
+        formattedAddress: "Forest Officers' Colony, Doranda, Ranchi, Jharkhand 834002, India",
+      );
+      expect(
+        directGoogleFormatted.fullAddress,
+        "Forest Officers' Colony, Doranda, Ranchi, Jharkhand 834002, India",
+      );
+    });
   });
 }

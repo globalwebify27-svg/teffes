@@ -6,6 +6,7 @@ class AddressModel {
   final String city;
   final String pincode;
   final String? landmark;
+  final String? formattedAddress;
   final double? latitude;
   final double? longitude;
   final String? locationPrecision;
@@ -20,6 +21,7 @@ class AddressModel {
     this.city = 'Ranchi',
     this.pincode = '834001',
     this.landmark,
+    this.formattedAddress,
     this.latitude,
     this.longitude,
     this.locationPrecision,
@@ -28,12 +30,43 @@ class AddressModel {
   });
 
   String get fullAddress {
+    final directFormatted = formattedAddress?.trim();
+    if (directFormatted != null && directFormatted.isNotEmpty) {
+      return directFormatted;
+    }
+
     final parts = <String>[];
-    if (line1.isNotEmpty) parts.add(line1);
-    if (line2 != null && line2!.isNotEmpty) parts.add(line2!);
-    if (landmark != null && landmark!.isNotEmpty) parts.add('($landmark)');
-    if (city.isNotEmpty) parts.add(city);
-    if (pincode.isNotEmpty) parts.add(pincode);
+    final seen = <String>{};
+    void addUnique(String? raw) {
+      final clean = (raw ?? '').trim();
+      if (clean.isEmpty) return;
+      final norm = clean.toLowerCase();
+      if (seen.add(norm)) parts.add(clean);
+    }
+
+    addUnique(line1);
+    addUnique(line2);
+    if (landmark != null && landmark!.trim().isNotEmpty) {
+      final cleanLm = landmark!.trim();
+      if (seen.add(cleanLm.toLowerCase())) {
+        parts.add('($cleanLm)');
+      }
+    }
+
+    final cleanCity = city.trim();
+    if (cleanCity.isNotEmpty) {
+      final alreadyCovered = parts.any(
+        (p) => p.toLowerCase() == cleanCity.toLowerCase() || p.toLowerCase().endsWith(', ${cleanCity.toLowerCase()}'),
+      );
+      if (!alreadyCovered && seen.add(cleanCity.toLowerCase())) {
+        parts.add(cleanCity);
+      }
+    }
+
+    final cleanPin = pincode.trim();
+    if (cleanPin.isNotEmpty && !parts.any((p) => p.contains(cleanPin))) {
+      parts.add(cleanPin);
+    }
     return parts.join(', ');
   }
 

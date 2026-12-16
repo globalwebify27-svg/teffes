@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -108,9 +107,26 @@ class LocationProvider with ChangeNotifier {
       _hasPromptedPermission = prefs.getBool('has_prompted_location_permission') ?? false;
       final savedId = prefs.getString('selected_addr_id');
       final savedLine1 = prefs.getString('selected_addr_line1') ?? '';
+      final savedLine2 = prefs.getString('selected_addr_line2') ?? '';
+      final savedCity = prefs.getString('selected_addr_city') ?? '';
+      final savedFormatted = prefs.getString('selected_addr_formatted');
 
-      // Purge any legacy fake fallback "Live Location" that was previously cached
-      if (savedId != null && (savedId.startsWith('gps-') && (savedLine1 == 'Live Location' || savedLine1.isEmpty))) {
+      // Purge legacy fake fallback "Live Location", Devanagari/Hindi OpenStreetMap cache,
+      // bare-number GPS cache, or pre-upgrade GPS entries missing Google formattedAddress.
+      bool hasDevanagari(String s) => s.runes.any((r) => r >= 0x0900 && r <= 0x097F);
+      final hasNonEnglishScript = hasDevanagari(savedLine1) ||
+          hasDevanagari(savedLine2) ||
+          hasDevanagari(savedCity) ||
+          hasDevanagari(savedFormatted ?? '');
+      final isBrokenBareNumber = RegExp(r'^\d+[A-Za-z]?$').hasMatch(savedLine1.trim());
+      final isLegacyGpsWithoutFormatted = savedFormatted == null || savedFormatted.trim().isEmpty;
+      if (savedId != null &&
+          savedId.startsWith('gps-') &&
+          (savedLine1 == 'Live Location' ||
+              savedLine1.isEmpty ||
+              hasNonEnglishScript ||
+              isBrokenBareNumber ||
+              isLegacyGpsWithoutFormatted)) {
         await _clearPersistedSelectedAddress();
         _selectedAddress = null;
         _isGpsDetected = false;
@@ -122,14 +138,22 @@ class LocationProvider with ChangeNotifier {
         final savedPrecision = prefs.getString('selected_addr_precision');
         final savedApprox = prefs.getBool('selected_addr_is_approx') ??
             (savedPrecision == 'approximate' || savedPrecision == 'pincode_cache');
+        final cleanedLine2 = (savedLine2.trim().isNotEmpty &&
+                savedLine2.trim().toLowerCase() != savedCity.trim().toLowerCase() &&
+                !savedLine1.toLowerCase().contains(savedLine2.trim().toLowerCase()))
+            ? savedLine2.trim()
+            : null;
         _selectedAddress = AddressModel(
           id: savedId,
           tag: prefs.getString('selected_addr_tag') ?? 'Current Location',
-          line1: prefs.getString('selected_addr_line1') ?? 'Ranchi',
-          line2: prefs.getString('selected_addr_line2'),
-          city: prefs.getString('selected_addr_city') ?? 'Ranchi',
+          line1: savedLine1.isNotEmpty ? savedLine1 : 'Ranchi',
+          line2: cleanedLine2,
+          city: savedCity.isNotEmpty ? savedCity : 'Ranchi',
           pincode: prefs.getString('selected_addr_pincode') ?? '834001',
           landmark: prefs.getString('selected_addr_landmark'),
+          formattedAddress: (savedFormatted != null && savedFormatted.trim().isNotEmpty)
+              ? savedFormatted.trim()
+              : null,
           latitude: prefs.getDouble('selected_addr_lat'),
           longitude: prefs.getDouble('selected_addr_lng'),
           locationPrecision: savedPrecision,
@@ -160,6 +184,11 @@ class LocationProvider with ChangeNotifier {
       } else {
         await prefs.remove('selected_addr_landmark');
       }
+      if (addr.formattedAddress != null && addr.formattedAddress!.trim().isNotEmpty) {
+        await prefs.setString('selected_addr_formatted', addr.formattedAddress!.trim());
+      } else {
+        await prefs.remove('selected_addr_formatted');
+      }
       if (addr.latitude != null) {
         await prefs.setDouble('selected_addr_lat', addr.latitude!);
       } else {
@@ -189,6 +218,7 @@ class LocationProvider with ChangeNotifier {
       await prefs.remove('selected_addr_city');
       await prefs.remove('selected_addr_pincode');
       await prefs.remove('selected_addr_landmark');
+      await prefs.remove('selected_addr_formatted');
       await prefs.remove('selected_addr_lat');
       await prefs.remove('selected_addr_lng');
       await prefs.remove('selected_addr_precision');
@@ -288,47 +318,90 @@ class LocationProvider with ChangeNotifier {
       double detectedLng = position.longitude;
 
       String localityName = 'Current Location';
-      String line1 = 'Current Location';
+      String line1 = '';
       String? line2;
+      String? cleanFormattedAddress;
       String city = 'Ranchi';
       String pincode = '834001';
 
-      bool resolvedLive = false;
-      try {
-        // Google Geocoding via TeFFe backend proxy (API key protected on server)
-        final res = await _api.get(
-          ApiEndpoints.reverseGeocode,
-          queryParameters: {
-            'lat': position.latitude,
-            'lng': position.longitude,
-          },
-        );
+      bool resolvedGoogle = false;
+      for (int attempt = 1; attempt <= 2; attempt++) {
+        try {
+          // Strictly use Google Geocoding via TeFFe backend proxy (English only, no OpenStreetMap fallback)
+          final res = await _api.get(
+            ApiEndpoints.reverseGeocode,
+            queryParameters: {
+              'lat': position.latitude,
+              'lng': position.longitude,
+            },
+          );
 
-        if (res.data != null &&
-            res.data['success'] == true &&
-            res.data['provider'] != 'fallback') {
-          line1 = res.data['addressLine'] ?? 'Current Location';
-          localityName = res.data['locality'] ?? res.data['city'] ?? 'Current Location';
-          city = res.data['city'] ?? 'Ranchi';
-          pincode = res.data['pincode'] ?? '834001';
-          line2 = city;
-          if (res.data['latitude'] != null) detectedLat = (res.data['latitude'] as num).toDouble();
-          if (res.data['longitude'] != null) detectedLng = (res.data['longitude'] as num).toDouble();
-          resolvedLive = true;
+          if (res.data != null &&
+              res.data['success'] == true &&
+              res.data['provider'] == 'google') {
+            final rawLine1 = (res.data['addressLine'] ?? '').toString().trim();
+            final rawLocality = (res.data['locality'] ?? res.data['city'] ?? '').toString().trim();
+            final rawCity = (res.data['city'] ?? 'Ranchi').toString().trim();
+            final rawPin = (res.data['pincode'] ?? '834001').toString().trim();
+            final rawFormatted = (res.data['formattedAddress'] ?? '').toString().trim();
+
+            city = rawCity.isNotEmpty ? rawCity : 'Ranchi';
+            pincode = rawPin.isNotEmpty ? rawPin : '834001';
+            localityName = rawLocality.isNotEmpty ? rawLocality : city;
+
+            // Strip any leading Plus Code (e.g. "88RF+PRQ, ") and use Google's readable address directly
+            final strippedFormatted = rawFormatted
+                .replaceFirst(
+                  RegExp(r'^[23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,4}(?:,\s*|\s+)', caseSensitive: false),
+                  '',
+                )
+                .trim();
+            if (strippedFormatted.isNotEmpty && !strippedFormatted.runes.any((r) => r >= 0x0900 && r <= 0x097F)) {
+              cleanFormattedAddress = strippedFormatted;
+            }
+
+            if (rawLine1.isNotEmpty && !RegExp(r'^\d+[A-Za-z]?$').hasMatch(rawLine1)) {
+              line1 = rawLine1;
+            } else if (cleanFormattedAddress != null) {
+              final cleanedSegs = cleanFormattedAddress
+                  .split(',')
+                  .map((s) => s.trim())
+                  .where((s) =>
+                      s.isNotEmpty &&
+                      s.toLowerCase() != 'india' &&
+                      !s.toLowerCase().contains('jharkhand') &&
+                      s.toLowerCase() != city.toLowerCase() &&
+                      s != pincode)
+                  .toList();
+              line1 = cleanedSegs.isNotEmpty ? cleanedSegs.take(2).join(', ') : (rawLine1.isNotEmpty ? '$rawLine1, $localityName' : localityName);
+            } else {
+              line1 = rawLine1.isNotEmpty ? '$rawLine1, $localityName' : localityName;
+            }
+
+            line2 = (localityName.isNotEmpty &&
+                    localityName.toLowerCase() != city.toLowerCase() &&
+                    !line1.toLowerCase().contains(localityName.toLowerCase()))
+                ? localityName
+                : null;
+
+            if (res.data['latitude'] != null) detectedLat = (res.data['latitude'] as num).toDouble();
+            if (res.data['longitude'] != null) detectedLng = (res.data['longitude'] as num).toDouble();
+            resolvedGoogle = (cleanFormattedAddress != null && cleanFormattedAddress.isNotEmpty) || line1.isNotEmpty;
+            if (resolvedGoogle) break;
+          }
+        } catch (e) {
+          debugPrint('Backend Google reverse geocoding attempt $attempt error: $e');
         }
-      } catch (e) {
-        debugPrint('Backend reverse geocoding error: $e');
+        if (attempt < 2) {
+          await Future.delayed(const Duration(milliseconds: 350));
+        }
       }
 
-      // If backend proxy didn't resolve live locality or returned fallback, query Nominatim directly
-      if (!resolvedLive) {
-        await _reverseGeocodeNominatim(position.latitude, position.longitude, (l1, loc, c, p) {
-          line1 = l1;
-          localityName = loc;
-          city = c;
-          pincode = p;
-          line2 = c;
-        });
+      if (!resolvedGoogle) {
+        _lastGpsErrorCode = 'unavailable';
+        _isLoading = false;
+        notifyListeners();
+        return false;
       }
 
       final gpsLocation = AddressModel(
@@ -338,8 +411,11 @@ class LocationProvider with ChangeNotifier {
         line2: line2,
         city: city,
         pincode: pincode,
+        formattedAddress: cleanFormattedAddress,
         latitude: detectedLat,
         longitude: detectedLng,
+        locationPrecision: 'exact',
+        isApproximate: false,
         isDefault: false,
       );
 
@@ -351,50 +427,10 @@ class LocationProvider with ChangeNotifier {
       return true;
     } catch (e) {
       debugPrint('detectGpsLocation error: $e');
+      _lastGpsErrorCode ??= 'unavailable';
       _isLoading = false;
       notifyListeners();
       return false;
-    }
-  }
-
-  Future<void> _reverseGeocodeNominatim(
-    double lat,
-    double lng,
-    void Function(String line1, String locality, String city, String pincode) onResult,
-  ) async {
-    try {
-      final dio = Dio();
-      final res = await dio.get(
-        'https://nominatim.openstreetmap.org/reverse',
-        queryParameters: {
-          'format': 'json',
-          'lat': lat,
-          'lon': lng,
-          'zoom': 18,
-          'addressdetails': 1,
-        },
-        options: Options(
-          headers: {'User-Agent': 'TeffesCustomerApp/1.0 (contact@teffes.com)'},
-          sendTimeout: const Duration(seconds: 5),
-          receiveTimeout: const Duration(seconds: 5),
-        ),
-      );
-      if (res.data != null && res.data['address'] is Map) {
-        final addr = res.data['address'] as Map<String, dynamic>;
-        final locality = addr['suburb'] ??
-            addr['neighbourhood'] ??
-            addr['residential'] ??
-            addr['city_district'] ??
-            addr['county'] ??
-            addr['city'] ??
-            'Current Location';
-        final road = addr['road'] ?? addr['street'] ?? locality;
-        final city = addr['city'] ?? addr['town'] ?? addr['village'] ?? addr['state_district'] ?? 'Ranchi';
-        final pincode = addr['postcode'] ?? '834001';
-        onResult(road.toString(), locality.toString(), city.toString(), pincode.toString());
-      }
-    } catch (e) {
-      debugPrint('Nominatim direct reverse geocode error: $e');
     }
   }
 
