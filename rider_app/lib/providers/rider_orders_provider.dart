@@ -172,7 +172,7 @@ class RiderOrdersProvider with ChangeNotifier {
 
       if (res.data['success'] == true) {
         _completedTodayCount += 1;
-        _todayEarnings += (_activeOrder?.riderEarning ?? 65.0);
+        _todayEarnings += (_activeOrder?.riderEarning ?? 0.0);
         _activeOrder = null;
         notifyListeners();
         fetchDashboard();

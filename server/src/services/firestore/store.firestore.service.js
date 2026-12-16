@@ -8,6 +8,12 @@ const {
 
 const COLLECTION = 'stores';
 
+const parseNonNegPayout = (val, fallback) => {
+  if (val === undefined || val === null || val === '') return fallback;
+  const num = Number(val);
+  return Number.isFinite(num) && num >= 0 ? num : fallback;
+};
+
 /**
  * Calculates Haversine distance between two coordinates in kilometers.
  */
@@ -131,9 +137,9 @@ const createStore = async (data = {}) => {
     isOpen: typeof data.isOpen === 'boolean' ? data.isOpen : true,
     emergencyNotice: (data.emergencyNotice || '').trim(),
     riderPayoutSettings: {
-      baseDeliveryPay: Number(data.riderPayoutSettings?.baseDeliveryPay) || 65,
-      distanceIncentive: Number(data.riderPayoutSettings?.distanceIncentive) || 15,
-      peakHourSurge: Number(data.riderPayoutSettings?.peakHourSurge) || 20,
+      baseDeliveryPay: parseNonNegPayout(data.riderPayoutSettings?.baseDeliveryPay, 65),
+      distanceIncentive: parseNonNegPayout(data.riderPayoutSettings?.distanceIncentive, 15),
+      peakHourSurge: parseNonNegPayout(data.riderPayoutSettings?.peakHourSurge, 20),
     },
     freeDeliveryThreshold: Number(data.freeDeliveryThreshold) || 399,
     standardDeliveryFee: Number(data.standardDeliveryFee) || 40,

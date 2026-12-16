@@ -23,7 +23,7 @@ class RecentEarningItem {
     return RecentEarningItem(
       orderId: json['orderId'] ?? json['orderNumber'] ?? '',
       amount: (json['amount'] as num?)?.toDouble() ?? 0.0,
-      earning: (json['earning'] as num?)?.toDouble() ?? (json['riderEarning'] as num?)?.toDouble() ?? 65.0,
+      earning: (json['earning'] as num?)?.toDouble() ?? (json['riderEarning'] as num?)?.toDouble() ?? 0.0,
       deliveredAt: json['deliveredAt'] != null
           ? DateTime.tryParse(json['deliveredAt']) ?? DateTime.now()
           : DateTime.now(),
@@ -80,7 +80,7 @@ class RiderEarningsModel {
       completedTodayCount: todayCount,
       completedWeeklyCount: weeklyCount,
       cashInHand: (json['cashInHand'] as num?)?.toDouble() ?? (json['cashCollected'] as num?)?.toDouble() ?? 0.0,
-      basePay: (json['basePay'] as num?)?.toDouble() ?? (todayCount * 65.0),
+      basePay: (json['basePay'] as num?)?.toDouble() ?? 0.0,
       distanceIncentive: (json['distanceIncentive'] as num?)?.toDouble() ?? 0.0,
       peakSurge: (json['peakSurge'] as num?)?.toDouble() ?? 0.0,
       tips: (json['tips'] as num?)?.toDouble() ?? (json['todayTips'] as num?)?.toDouble() ?? 0.0,

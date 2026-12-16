@@ -12,14 +12,25 @@ class RiderOrderDetailsScreen extends StatelessWidget {
 
   const RiderOrderDetailsScreen({super.key, required this.order});
 
+  static String normalizeStatusKey(String status) =>
+      status.trim().toUpperCase().replaceAll('_', ' ');
+
+  static String formatPaymentLabel(RiderOrder order) {
+    if (order.isCod) return 'Cash on Delivery';
+    final method = order.paymentMethod.trim();
+    if (method.isEmpty) return 'Paid Online';
+    return method;
+  }
+
   Color _getStatusColor(String status) {
-    switch (status.toUpperCase()) {
+    switch (normalizeStatusKey(status)) {
       case 'DELIVERED':
         return AppColors.dutyOnline;
-      case 'OUT_FOR_DELIVERY':
-      case 'PICKED_UP':
+      case 'OUT FOR DELIVERY':
+      case 'PICKED UP':
         return AppColors.deliveryAmber;
       case 'CANCELLED':
+      case 'REJECTED':
         return AppColors.error;
       default:
         return AppColors.primaryMaroon;
@@ -146,14 +157,16 @@ class RiderOrderDetailsScreen extends StatelessWidget {
                       color: AppColors.textPrimary,
                     ),
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    order.storeAddress,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      color: AppColors.textSecondary,
+                  if (order.storeAddress.trim().isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      order.storeAddress.trim(),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: AppColors.textSecondary,
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -315,7 +328,7 @@ class RiderOrderDetailsScreen extends StatelessWidget {
                       borderRadius: BorderRadius.circular(6),
                     ),
                     child: Text(
-                      order.isCod ? 'Cash on Delivery' : 'Prepaid via Razorpay Online',
+                      formatPaymentLabel(order),
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
@@ -329,17 +342,23 @@ class RiderOrderDetailsScreen extends StatelessWidget {
             const SizedBox(height: 24),
 
             // Next Action Button
-            if (order.status.toUpperCase() != 'DELIVERED')
+            if (normalizeStatusKey(order.status) != 'DELIVERED' &&
+                normalizeStatusKey(order.status) != 'CANCELLED')
               SizedBox(
                 height: 52,
                 child: ElevatedButton(
                   onPressed: () {
-                    final st = order.status.toUpperCase();
-                    if (st == 'CONFIRMED' || st == 'PACKED' || st == 'ACCEPTED') {
+                    final st = normalizeStatusKey(order.status);
+                    if (st == 'CONFIRMED' ||
+                        st == 'PACKED' ||
+                        st == 'ACCEPTED' ||
+                        st == 'READY' ||
+                        st == 'CUTTING' ||
+                        st == 'PENDING') {
                       Navigator.of(context).push(
                         MaterialPageRoute(builder: (_) => HubPickupScreen(order: order)),
                       );
-                    } else if (st == 'OUT_FOR_DELIVERY' || st == 'PICKED_UP') {
+                    } else if (st == 'OUT FOR DELIVERY' || st == 'PICKED UP') {
                       Navigator.of(context).push(
                         MaterialPageRoute(builder: (_) => DeliveryNavigationScreen(order: order)),
                       );
@@ -358,9 +377,10 @@ class RiderOrderDetailsScreen extends StatelessWidget {
                     ),
                   ),
                   child: Text(
-                    (order.status.toUpperCase() == 'CONFIRMED' || order.status.toUpperCase() == 'PACKED' || order.status.toUpperCase() == 'ACCEPTED')
-                        ? 'Proceed to Hub Pickup'
-                        : 'Navigate to Customer Doorstep',
+                    (normalizeStatusKey(order.status) == 'OUT FOR DELIVERY' ||
+                            normalizeStatusKey(order.status) == 'PICKED UP')
+                        ? 'Navigate to Customer Doorstep'
+                        : 'Proceed to Hub Pickup',
                     style: const TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w700,

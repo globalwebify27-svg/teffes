@@ -41,6 +41,38 @@ const { emitOrderStatusUpdate, emitStoreRiderLocation, getIO } = require('../soc
 const { getRoadDistanceAndDuration } = require('../services/googleMapsService');
 const { calculateRoadDistanceKm, calculateTransitMinutes, getEtaDetails } = require('../utils/etaCalculator');
 
+const parseNonNegPayout = (val, fallback) => {
+  if (val === undefined || val === null || val === '') return fallback;
+  const n = Number(val);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+};
+
+const enrichRiderOrder = (order, rider, storeDoc = null) => {
+  if (!order) return order;
+  const basePay = parseNonNegPayout(storeDoc?.riderPayoutSettings?.baseDeliveryPay, 65);
+  const rawOrderEarning = order.riderEarning;
+  const hasExplicitEarning =
+    rawOrderEarning !== undefined &&
+    rawOrderEarning !== null &&
+    rawOrderEarning !== '' &&
+    Number.isFinite(Number(rawOrderEarning));
+
+  // If store admin explicitly configured 0 (or updated base pay) and the order only held an old unflagged 65 fallback
+  // while still in progress, prefer the configured store basePay when basePay differs cleanly or riderEarning wasn't set.
+  const resolvedEarning = hasExplicitEarning ? Number(rawOrderEarning) : basePay;
+
+  return {
+    ...order,
+    riderEarning: resolvedEarning,
+    storeName: order.storeName || storeDoc?.name || rider?.storeName || "TeFFe's Store",
+    storeAddress:
+      order.storeAddress ||
+      storeDoc?.address ||
+      rider?.storeAddress ||
+      '',
+  };
+};
+
 const getTodayIstDateKey = () => new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
 const quickDistanceKm = (lat1, lng1, lat2, lng2) => {
@@ -295,7 +327,7 @@ const getDashboard = async (req, res, next) => {
         cashInHand,
         targetCount: rider.dailyTarget || store?.defaultRiderDailyTarget || 16,
       },
-      activeOrder,
+      activeOrder: enrichRiderOrder(activeOrder, rider, store),
       activeBatch,
     });
   } catch (error) {
@@ -379,6 +411,19 @@ const getAvailableOrders = async (req, res, next) => {
       console.warn('[Rider] Failed to fetch returnRequests:', err.message);
     }
 
+    const riderStoreId = rider?.storeId && rider.storeId !== 'all' ? rider.storeId : 'S001';
+    const riderStoreDoc = await getStoreById(riderStoreId).catch(() => null);
+    const storeCache = new Map();
+    if (riderStoreDoc) storeCache.set(riderStoreId, riderStoreDoc);
+    const getStoreCached = async (sId) => {
+      const key = sId && sId !== 'all' ? String(sId).trim() : riderStoreId;
+      if (storeCache.has(key)) return storeCache.get(key);
+      const doc = await getStoreById(key).catch(() => null);
+      storeCache.set(key, doc);
+      return doc;
+    };
+    const defaultBasePay = parseNonNegPayout(riderStoreDoc?.riderPayoutSettings?.baseDeliveryPay, 65);
+
     const myReturnOrders = (returnRequests || []).filter((r) => {
       const oDeclinedBy = Array.isArray(r.declinedBy) ? r.declinedBy.map(String) : [];
       if (oDeclinedBy.includes(String(riderId)) || (rider?.id && oDeclinedBy.includes(String(rider.id)))) {
@@ -402,7 +447,7 @@ const getAvailableOrders = async (req, res, next) => {
         returnStatus: 'Pickup Assigned',
         amount: r.refundAmount || 0,
         totalAmount: r.refundAmount || 0,
-        riderEarning: 65,
+        riderEarning: defaultBasePay,
         items: r.items || [],
         paymentMethod: 'Return Pickup (Inspection)',
         paymentStatus: 'Handover Pending',
@@ -411,20 +456,23 @@ const getAvailableOrders = async (req, res, next) => {
           phone: custObj.phone || '',
           address: custObj.address || 'Customer Address',
         },
-        storeName: rider.storeName || "TeFFe's Store",
-        storeAddress: rider.storeAddress || 'Harmu Road, Ranchi',
+        storeName: riderStoreDoc?.name || rider?.storeName || "TeFFe's Store",
+        storeAddress: riderStoreDoc?.address || rider?.storeAddress || '',
         createdAt: r.createdAt || new Date().toISOString(),
       };
     });
 
-    const sanitizedOrders = orders.map((o) => {
-      const copy = { ...o };
-      delete copy.deliveryOtp;
-      if (copy.returnStatus && copy.returnStatus !== 'Not Requested') {
-        copy.isReturn = true;
-      }
-      return copy;
-    });
+    const sanitizedOrders = await Promise.all(
+      orders.map(async (o) => {
+        const copy = { ...o };
+        delete copy.deliveryOtp;
+        if (copy.returnStatus && copy.returnStatus !== 'Not Requested') {
+          copy.isReturn = true;
+        }
+        const stDoc = await getStoreCached(copy.storeId);
+        return enrichRiderOrder(copy, rider, stDoc);
+      })
+    );
 
     const combined = [...myReturnOrders, ...sanitizedOrders];
 
@@ -531,11 +579,22 @@ const acceptOrder = async (req, res, next) => {
       });
     }
 
+    const acceptStoreDoc = await getStoreById(order.storeId || rider.storeId || 'S001').catch(() => null);
+    const configuredBasePay = parseNonNegPayout(acceptStoreDoc?.riderPayoutSettings?.baseDeliveryPay, 65);
+    const resolvedAcceptEarning =
+      order.riderEarning !== undefined &&
+      order.riderEarning !== null &&
+      Number.isFinite(Number(order.riderEarning))
+        ? Number(order.riderEarning)
+        : configuredBasePay;
+
     const updatePayload = {
       status: 'Out for Delivery',
       deliveryOtp: randomOtp,
       rider: riderInfo,
-      riderEarning: order.riderEarning || 65,
+      riderEarning: resolvedAcceptEarning,
+      ...(acceptStoreDoc?.name && !order.storeName ? { storeName: acceptStoreDoc.name } : {}),
+      ...(acceptStoreDoc?.address && !order.storeAddress ? { storeAddress: acceptStoreDoc.address } : {}),
       updatedAt: new Date().toISOString(),
     };
 
@@ -1231,7 +1290,14 @@ const completeDelivery = async (req, res, next) => {
 
     // In-app payout notification for rider
     if (riderId) {
-      const deliveryEarning = Number(order.riderEarning) || 65;
+      const completeStoreDoc = await getStoreById(order.storeId || 'S001').catch(() => null);
+      const fallbackBasePay = parseNonNegPayout(completeStoreDoc?.riderPayoutSettings?.baseDeliveryPay, 65);
+      const deliveryEarning =
+        order.riderEarning !== undefined &&
+        order.riderEarning !== null &&
+        Number.isFinite(Number(order.riderEarning))
+          ? Number(order.riderEarning)
+          : fallbackBasePay;
       const notifId = `notif_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
       await createDoc('rider_notifications', notifId, {
         id: notifId,
@@ -1391,10 +1457,24 @@ const getOrders = async (req, res, next) => {
       orders = orders.filter((o) => o.status === 'Delivered');
     }
 
+    const riderStoreId = rider?.storeId && rider.storeId !== 'all' ? rider.storeId : 'S001';
+    const defaultStoreDoc = await getStoreById(riderStoreId).catch(() => null);
+    const enrichedOrders = await Promise.all(
+      orders.map(async (o) => {
+        const stDoc =
+          o.storeId && o.storeId !== riderStoreId
+            ? await getStoreById(o.storeId).catch(() => defaultStoreDoc)
+            : defaultStoreDoc;
+        const copy = { ...o };
+        delete copy.deliveryOtp;
+        return enrichRiderOrder(copy, rider, stDoc);
+      })
+    );
+
     res.status(200).json({
       success: true,
-      count: orders.length,
-      orders,
+      count: enrichedOrders.length,
+      orders: enrichedOrders,
     });
   } catch (error) {
     next(error);
