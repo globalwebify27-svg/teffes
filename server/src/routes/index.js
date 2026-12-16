@@ -408,10 +408,9 @@ router.get('/returns/store/:storeId', protectStaging, requireStagingRole('storea
 router.post('/reviews', protectStaging, operational.postReview);
 router.get('/reviews/product/:productId', operational.getReviewsForProduct);
 
-// Rider SOS & Location
+// Rider SOS (Live GPS POST /rider/location is handled below by rider.routes.js -> rider.controller.updateLocation)
 router.post('/sos', protectStaging, requireStagingRole('rider'), operational.triggerSos);
 router.get('/sos/store/:storeId', protectStaging, requireStagingRole('storeadmin', 'superadmin'), operational.getSosByStore);
-router.post('/rider/location', protectStaging, requireStagingRole('rider'), operational.updateRiderLocation);
 
 // Remittances
 router.post('/remittances', protectStaging, requireStagingRole('rider'), operational.createNewRemittance);
