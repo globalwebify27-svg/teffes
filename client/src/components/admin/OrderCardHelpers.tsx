@@ -491,3 +491,28 @@ export const formatOrderDateTime = (dateStr: any): string => {
   const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: true });
   return `${day}/${month}/${year}, ${time}`;
 };
+
+export const TEFFES_PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=com.teffes.com";
+
+export const buildPlayStoreReviewWaUrl = (
+  rawPhone: string | number | undefined | null,
+  customerName?: string | null,
+  orderId?: string | null
+): string => {
+  const digits = String(rawPhone || "").replace(/\D/g, "");
+  if (digits.length < 10) return "";
+  const waPhone =
+    digits.length === 10
+      ? `91${digits}`
+      : digits.length === 11 && digits.startsWith("0")
+      ? `91${digits.slice(1)}`
+      : digits;
+  const cleanName = String(customerName || "").trim() || "Customer";
+  const orderPart = orderId ? ` for your order #${orderId}` : "";
+  const message = [
+    `Hello ${cleanName}, thank you for ordering from TeFFe's${orderPart}!`,
+    `We hope you loved our fresh quality & delivery. Could you please take 10 seconds to rate our app on Google Play Store? Your feedback means a lot to us:`,
+    TEFFES_PLAY_STORE_URL,
+  ].join("\n\n");
+  return `https://wa.me/${waPhone}?text=${encodeURIComponent(message)}`;
+};

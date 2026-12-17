@@ -46,6 +46,7 @@ import {
   OrderPriceBreakdownPills,
   AdminStatusBadge as Badge,
   formatOrderDateTime,
+  buildPlayStoreReviewWaUrl,
   type OrderDisplayItem,
 } from "@/components/admin/OrderCardHelpers";
 
@@ -1204,6 +1205,9 @@ function LiveOrdersTab({ onOrderAdvanced, storeData }: { onOrderAdvanced?: (orde
             const waUrl = cleanPhone
               ? `https://wa.me/${phoneForWa}?text=${encodeURIComponent(`Hello ${o.customer?.name || "Customer"}, this is TeFFe's regarding your order #${orderKey}.`)}`
               : "";
+            const reviewWaUrl = o.status === "Delivered"
+              ? buildPlayStoreReviewWaUrl(rawPhone, o.customer?.name, orderKey)
+              : "";
             const callUrl = cleanPhone ? `tel:${cleanPhone}` : "";
 
             const rawAltPhone = o.receiverPhone || o.alternatePhone || o.customer?.receiverPhone || o.customer?.alternatePhone || "";
@@ -1384,45 +1388,53 @@ function LiveOrdersTab({ onOrderAdvanced, storeData }: { onOrderAdvanced?: (orde
                           Cancelled
                         </span>
                       )}
-                      {(o.status === "Delivered" || o.status === "Completed") && (
-                        <span style={{
-                          background: "#ecfdf5",
-                          color: "#059669",
-                          border: "1px solid #a7f3d0",
-                          padding: "1.5px 6px",
-                          borderRadius: "5px",
-                          fontSize: "0.68rem",
-                          fontWeight: 700,
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "3px",
-                          whiteSpace: "nowrap",
-                        }}>
-                          <span className="material-symbols-outlined text-[12px]">check_circle</span>
-                          Delivered
-                        </span>
-                      )}
-                      {(o.status === "Delivered" || o.status === "Completed") && (o.deliveredAt || o.timeline?.find((t: any) => t.status === "Delivered")?.timestamp || o.updatedAt) && (
-                        <span
-                          title="Delivered Time"
-                          style={{
-                            fontSize: "0.68rem",
-                            color: "#059669",
+                      {(o.status === "Delivered" || o.status === "Completed") && (() => {
+                        const deliveredTimeVal =
+                          o.deliveredAt ||
+                          o.timeline?.find((t: any) => t.status === "Delivered")?.timestamp ||
+                          o.updatedAt;
+                        if (deliveredTimeVal) {
+                          return (
+                            <span
+                              title="Delivered Time"
+                              style={{
+                                fontSize: "0.68rem",
+                                color: "#059669",
+                                background: "#ecfdf5",
+                                border: "1px solid #a7f3d0",
+                                padding: "1.5px 6px",
+                                borderRadius: "5px",
+                                fontWeight: 700,
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "3px",
+                                whiteSpace: "nowrap",
+                              }}
+                            >
+                              <span className="material-symbols-outlined text-[12px]">task_alt</span>
+                              Delivered: {formatOrderDateTime(deliveredTimeVal)}
+                            </span>
+                          );
+                        }
+                        return (
+                          <span style={{
                             background: "#ecfdf5",
+                            color: "#059669",
                             border: "1px solid #a7f3d0",
                             padding: "1.5px 6px",
                             borderRadius: "5px",
-                            fontWeight: 600,
+                            fontSize: "0.68rem",
+                            fontWeight: 700,
                             display: "inline-flex",
                             alignItems: "center",
                             gap: "3px",
                             whiteSpace: "nowrap",
-                          }}
-                        >
-                          <span className="material-symbols-outlined text-[12px]">task_alt</span>
-                          Delivered: {formatOrderDateTime(o.deliveredAt || o.timeline?.find((t: any) => t.status === "Delivered")?.timestamp || o.updatedAt)}
-                        </span>
-                      )}
+                          }}>
+                            <span className="material-symbols-outlined text-[12px]">check_circle</span>
+                            Delivered
+                          </span>
+                        );
+                      })()}
                       {(() => {
                         const statusLower = String(o.status || "").toLowerCase().trim();
                         if (
@@ -1853,49 +1865,43 @@ function LiveOrdersTab({ onOrderAdvanced, storeData }: { onOrderAdvanced?: (orde
                   })()}
                 </div>
 
-                {/* Dynamic Operational Prep & ETA Strip */}
-                <div style={{
-                  background: "#faf8f5",
-                  border: "1px solid #f1ede6",
-                  borderRadius: "10px",
-                  padding: "8px 12px",
-                  marginBottom: "12px",
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  flexWrap: "wrap",
-                  gap: "8px",
-                  fontSize: "0.78rem"
-                }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: "10px", color: "#574e42", flexWrap: "wrap" }}>
-                    <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
-                      <span className="material-symbols-outlined text-[14px]">timer</span>
-                      Prep Time: <strong>{o.prepTimeMinutes || 25} mins</strong>
-                    </span>
-                    {(() => {
-                      const specificSlot = getSpecificDeliverySlot(o.slot || o.timeSlot || o.scheduledSlot || o.deliverySlot, o.scheduledDeliveryDate, o.targetDeliveryTime);
-                      if (!specificSlot) return null;
-                      return (
-                        <>
-                          <span>•</span>
+                {/* Dynamic Operational Slot & Transit ETA Strip (static Prep Time removed) */}
+                {(() => {
+                  const specificSlot = getSpecificDeliverySlot(o.slot || o.timeSlot || o.scheduledSlot || o.deliverySlot, o.scheduledDeliveryDate, o.targetDeliveryTime);
+                  const isOutForDelivery = o.status === "Out for Delivery";
+                  if (!specificSlot && !isOutForDelivery) return null;
+                  return (
+                    <div style={{
+                      background: "#faf8f5",
+                      border: "1px solid #f1ede6",
+                      borderRadius: "10px",
+                      padding: "8px 12px",
+                      marginBottom: "12px",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      flexWrap: "wrap",
+                      gap: "8px",
+                      fontSize: "0.78rem"
+                    }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: "10px", color: "#574e42", flexWrap: "wrap" }}>
+                        {specificSlot && (
                           <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
                             <span className="material-symbols-outlined text-[14px]">schedule</span>
                             Slot: <strong>{specificSlot}</strong>
                           </span>
-                        </>
-                      );
-                    })()}
-                    {o.status === "Out for Delivery" && (
-                      <>
-                        <span>•</span>
-                        <span style={{ color: "#0369a1", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: "4px" }}>
-                          <span className="material-symbols-outlined text-[14px]">delivery_dining</span>
-                          Rider in transit (~{o.remainingTransitMinutes != null ? o.remainingTransitMinutes : 15} mins away)
-                        </span>
-                      </>
-                    )}
-                  </div>
-                </div>
+                        )}
+                        {specificSlot && isOutForDelivery && <span>•</span>}
+                        {isOutForDelivery && (
+                          <span style={{ color: "#0369a1", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: "4px" }}>
+                            <span className="material-symbols-outlined text-[14px]">delivery_dining</span>
+                            Rider in transit (~{o.remainingTransitMinutes != null ? o.remainingTransitMinutes : 15} mins away)
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 <div style={{ display: "flex", flexDirection: "column", gap: "10px", marginTop: "10px", paddingTop: "10px", borderTop: "1px solid #f5f2ed" }}>
                   <div style={{ width: "100%", overflowX: "auto" }} className="no-scrollbar">
@@ -1954,36 +1960,38 @@ function LiveOrdersTab({ onOrderAdvanced, storeData }: { onOrderAdvanced?: (orde
                             </span>
                           );
                         })()}
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setTrackRiderTarget({
-                              riderId: o.rider?.riderId || o.rider?.id,
-                              riderName: o.rider?.name,
-                              riderPhone: o.rider?.phone,
-                              orderId: o.orderId || o.id,
-                              storeId: storeData?.storeId || o.storeId,
-                            });
-                          }}
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: "4px",
-                            background: "#0284c7",
-                            color: "#fff",
-                            border: "none",
-                            borderRadius: "6px",
-                            padding: "3px 8px",
-                            fontSize: "0.72rem",
-                            fontWeight: 700,
-                            cursor: "pointer",
-                            marginLeft: "4px",
-                          }}
-                        >
-                          <span className="material-symbols-outlined text-[13px]">location_on</span>
-                          <span>Track Rider</span>
-                        </button>
+                        {o.status !== "Delivered" && o.status !== "Cancelled" && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setTrackRiderTarget({
+                                riderId: o.rider?.riderId || o.rider?.id,
+                                riderName: o.rider?.name,
+                                riderPhone: o.rider?.phone,
+                                orderId: o.orderId || o.id,
+                                storeId: storeData?.storeId || o.storeId,
+                              });
+                            }}
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: "4px",
+                              background: "#0284c7",
+                              color: "#fff",
+                              border: "none",
+                              borderRadius: "6px",
+                              padding: "3px 8px",
+                              fontSize: "0.72rem",
+                              fontWeight: 700,
+                              cursor: "pointer",
+                              marginLeft: "4px",
+                            }}
+                          >
+                            <span className="material-symbols-outlined text-[13px]">location_on</span>
+                            <span>Track Rider</span>
+                          </button>
+                        )}
                       </div>
                     )}
 
@@ -2034,6 +2042,32 @@ function LiveOrdersTab({ onOrderAdvanced, storeData }: { onOrderAdvanced?: (orde
                       <span className="material-symbols-outlined text-[16px]">print</span>
                       <span>Print KOT</span>
                     </button>
+                    {o.status === "Delivered" && reviewWaUrl && (
+                      <a
+                        href={reviewWaUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={`Send Play Store rating link on WhatsApp (${rawPhone})`}
+                        style={{
+                          background: "#fffbeb",
+                          border: "1.5px solid #fcd34d",
+                          borderRadius: "8px",
+                          padding: "7px 12px",
+                          color: "#b45309",
+                          fontSize: "0.8rem",
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "5px",
+                          textDecoration: "none",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        <span className="material-symbols-outlined text-[16px]">star</span>
+                        <span>Ask Rating</span>
+                      </a>
+                    )}
                     {["Pending", "Cutting", "Ready"].includes(o.status) && (
                       <button
                         type="button"
@@ -6540,6 +6574,7 @@ function CustomersTab() {
                 customers.map((c, i) => {
                   const seg = c.segment || "new";
                   const cleanPhone = String(c.phone || "").replace(/\D/g, "").slice(-10);
+                  const reviewWaUrl = buildPlayStoreReviewWaUrl(c.phone || cleanPhone, c.name);
                   const isInactive = seg === "inactive";
                   const isActive = seg === "active";
                   const isNew = seg === "new";
@@ -6636,6 +6671,29 @@ function CustomersTab() {
                               >
                                 <span className="material-symbols-outlined text-[16px]">call</span>
                               </a>
+                              {reviewWaUrl && (
+                                <a
+                                  href={reviewWaUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title="Send Play Store rating link on WhatsApp"
+                                  style={{
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                    width: "30px",
+                                    height: "30px",
+                                    borderRadius: "7px",
+                                    background: "#fffbeb",
+                                    color: "#b45309",
+                                    border: "1px solid #fcd34d",
+                                    textDecoration: "none",
+                                    fontWeight: 800,
+                                  }}
+                                >
+                                  <span className="material-symbols-outlined text-[16px]">star</span>
+                                </a>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => setSelectedCustomerForHistory(c)}
