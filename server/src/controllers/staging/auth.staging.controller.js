@@ -8,6 +8,7 @@ const {
   findOrCreateFirebaseCustomer,
   getUserById,
   getUserByEmail,
+  getUsersByEmail,
   updateUserProfile,
   getAddresses,
   addAddress,
@@ -81,21 +82,34 @@ const adminLogin = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Email and password are required' });
     }
 
-    const user = await getUserByEmail(email);
-    if (!user) {
+    const cleanEmail = String(email).trim().toLowerCase();
+    const rawCandidates = typeof getUsersByEmail === 'function'
+      ? await getUsersByEmail(cleanEmail)
+      : [await getUserByEmail(cleanEmail)].filter(Boolean);
+    const staffCandidates = rawCandidates.filter((u) => u && u.role !== 'customer');
+    const candidates = staffCandidates.length > 0 ? staffCandidates : rawCandidates;
+
+    if (candidates.length === 0) {
       return res.status(401).json({ success: false, message: 'Invalid email or password' });
     }
 
-    if (user.isActive === false) {
+    let user = null;
+    let deactivatedMatch = false;
+    for (const candidate of candidates) {
+      if (candidate.password && await bcrypt.compare(password, candidate.password)) {
+        if (candidate.isActive === false) {
+          deactivatedMatch = true;
+        } else {
+          user = candidate;
+          break;
+        }
+      }
+    }
+
+    if (!user && deactivatedMatch) {
       return res.status(403).json({ success: false, message: 'Account is deactivated' });
     }
-
-    if (!user.password) {
-      return res.status(401).json({ success: false, message: 'No password credential set for this account' });
-    }
-
-    const isMatch = await bcrypt.compare(password, user.password);
-    if (!isMatch) {
+    if (!user) {
       return res.status(401).json({ success: false, message: 'Invalid email or password' });
     }
 

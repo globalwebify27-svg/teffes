@@ -77,23 +77,76 @@ const getUserByFirebaseUid = async (firebaseUid) => {
 };
 
 /**
- * Retrieve user by email address.
+ * Return both 10-digit and +91-prefixed phone formats for reliable cross-role matching.
  */
-const getUserByEmail = async (email) => {
-  if (!email || typeof email !== 'string') return null;
-  const clean = email.trim().toLowerCase();
-  const users = await queryDocs(COLLECTION, (ref) => ref.where('email', '==', clean).limit(1));
-  return normalizeUserRecord(users[0] || null);
+const getPhoneQueryVariants = (rawPhone) => {
+  const clean10 = normalizePhone(rawPhone);
+  if (!clean10) return [];
+  const variants = [clean10];
+  if (/^\d{10}$/.test(clean10)) {
+    variants.push(`+91${clean10}`);
+  }
+  const rawClean = typeof rawPhone === 'string' ? rawPhone.replace(/[\s\-()]/g, '').trim() : '';
+  if (rawClean && !variants.includes(rawClean)) {
+    variants.push(rawClean);
+  }
+  return variants;
 };
 
 /**
- * Retrieve user by phone number.
+ * Retrieve all user accounts matching an email address (supports multi-role accounts).
  */
-const getUserByPhone = async (phone) => {
-  const clean = normalizePhone(phone);
-  if (!clean) return null;
-  const users = await queryDocs(COLLECTION, (ref) => ref.where('phone', '==', clean).limit(1));
-  return normalizeUserRecord(users[0] || null);
+const getUsersByEmail = async (email) => {
+  if (!email || typeof email !== 'string') return [];
+  const clean = email.trim().toLowerCase();
+  if (!clean) return [];
+  const users = await queryDocs(COLLECTION, (ref) => ref.where('email', '==', clean));
+  return (users || []).map(normalizeUserRecord);
+};
+
+/**
+ * Retrieve user by email address (optionally filtered to specific role(s)).
+ */
+const getUserByEmail = async (email, { roles = null } = {}) => {
+  const users = await getUsersByEmail(email);
+  if (!roles || roles.length === 0) {
+    return users[0] || null;
+  }
+  const allowed = new Set(roles.map((r) => String(r).toLowerCase()));
+  return users.find((u) => allowed.has(String(u?.role || '').toLowerCase())) || null;
+};
+
+/**
+ * Retrieve all user accounts matching a phone number (handles 10-digit & +91 variants).
+ */
+const getUsersByPhone = async (phone) => {
+  const variants = getPhoneQueryVariants(phone);
+  if (variants.length === 0) return [];
+  const results = await Promise.all(
+    variants.map((v) => queryDocs(COLLECTION, (ref) => ref.where('phone', '==', v)))
+  );
+  const byId = new Map();
+  for (const list of results) {
+    for (const u of list || []) {
+      const uid = u.id || u._id;
+      if (uid && !byId.has(uid)) {
+        byId.set(uid, normalizeUserRecord(u));
+      }
+    }
+  }
+  return Array.from(byId.values());
+};
+
+/**
+ * Retrieve user by phone number (optionally filtered to specific role(s)).
+ */
+const getUserByPhone = async (phone, { roles = null } = {}) => {
+  const users = await getUsersByPhone(phone);
+  if (!roles || roles.length === 0) {
+    return users[0] || null;
+  }
+  const allowed = new Set(roles.map((r) => String(r).toLowerCase()));
+  return users.find((u) => allowed.has(String(u?.role || '').toLowerCase())) || null;
 };
 
 /**
@@ -126,40 +179,49 @@ const findOrCreateFirebaseCustomer = async ({
 
     if (userSnap.exists) {
       const existingData = userSnap.data();
+      const existingRole = String(existingData.role || 'customer').toLowerCase();
 
-      if (existingData.isActive === false) {
-        throw new Error('Account is deactivated. Contact customer support.');
+      if (existingRole === 'customer') {
+        if (existingData.isActive === false) {
+          throw new Error('Account is deactivated. Contact customer support.');
+        }
+
+        // Update last login timestamp and optional name/email if not previously set
+        const updates = {
+          lastLoginAt: now,
+          updatedAt: now,
+        };
+        if (name && (!existingData.name || existingData.name === 'Valued Customer')) {
+          updates.name = name.trim();
+        }
+        if (email && !existingData.email) {
+          updates.email = email.trim().toLowerCase();
+        }
+
+        transaction.update(userRef, updates);
+
+        return normalizeUserRecord({
+          _id: cleanUid,
+          id: cleanUid,
+          ...existingData,
+          ...updates,
+          isNewUser: false,
+        });
       }
-
-      // Update last login timestamp and optional name/email if not previously set
-      const updates = {
-        lastLoginAt: now,
-        updatedAt: now,
-      };
-      if (name && (!existingData.name || existingData.name === 'Valued Customer')) {
-        updates.name = name.trim();
-      }
-      if (email && !existingData.email) {
-        updates.email = email.trim().toLowerCase();
-      }
-
-      transaction.update(userRef, updates);
-
-      return normalizeUserRecord({
-        _id: cleanUid,
-        id: cleanUid,
-        ...existingData,
-        ...updates,
-        isNewUser: false,
-      });
+      // If doc ID somehow belongs to a non-customer staff role, fall through to phone/customer lookup
     }
 
-    // Check if user exists under phone number to link accounts safely
+    // Check if a customer record already exists under phone number (strictly role === 'customer')
     let existingByPhoneDoc = null;
     if (cleanPhone) {
-      const phoneQuery = await db.collection(COLLECTION).where('phone', '==', cleanPhone).limit(1).get();
-      if (!phoneQuery.empty) {
-        existingByPhoneDoc = phoneQuery.docs[0];
+      const variants = getPhoneQueryVariants(cleanPhone);
+      for (const variant of variants) {
+        const phoneQuery = await db.collection(COLLECTION).where('phone', '==', variant).get();
+        const match = phoneQuery.docs.find((d) => String(d.data()?.role || '').toLowerCase() === 'customer');
+        if (match) {
+          existingByPhoneDoc = match;
+          break;
+        }
       }
     }
 
@@ -169,7 +231,7 @@ const findOrCreateFirebaseCustomer = async ({
         throw new Error('Account is deactivated. Contact customer support.');
       }
 
-      // Link firebaseUid to existing user record
+      // Link firebaseUid to existing customer record
       const updates = {
         firebaseUid: cleanUid,
         isVerified: true,
@@ -187,7 +249,30 @@ const findOrCreateFirebaseCustomer = async ({
       });
     }
 
-    // Create fresh customer document
+    // Check if an existing customer doc is linked by firebaseUid under a separate customer ID
+    const fbCustomerQuery = await db.collection(COLLECTION).where('firebaseUid', '==', cleanUid).get();
+    const existingFbCust = fbCustomerQuery.docs.find((d) => String(d.data()?.role || '').toLowerCase() === 'customer');
+    if (existingFbCust) {
+      const existingData = existingFbCust.data();
+      if (existingData.isActive === false) {
+        throw new Error('Account is deactivated. Contact customer support.');
+      }
+      const updates = { lastLoginAt: now, updatedAt: now };
+      transaction.update(existingFbCust.ref, updates);
+      return normalizeUserRecord({
+        _id: existingFbCust.id,
+        id: existingFbCust.id,
+        ...existingData,
+        ...updates,
+        isNewUser: false,
+      });
+    }
+
+    // Create fresh customer document (use cust_ prefix if cleanUid doc ID is occupied by a staff role)
+    const targetCustDocRef = userSnap.exists
+      ? db.collection(COLLECTION).doc(`cust_${cleanUid}`)
+      : userRef;
+
     const newCustomer = {
       firebaseUid: cleanUid,
       phone: cleanPhone,
@@ -207,11 +292,11 @@ const findOrCreateFirebaseCustomer = async ({
       updatedAt: now,
     };
 
-    transaction.set(userRef, newCustomer);
+    transaction.set(targetCustDocRef, newCustomer);
 
     return {
-      _id: cleanUid,
-      id: cleanUid,
+      _id: targetCustDocRef.id,
+      id: targetCustDocRef.id,
       ...newCustomer,
       isNewUser: true,
     };
@@ -608,9 +693,12 @@ module.exports = {
   COLLECTION,
   ALLOWED_ROLES,
   normalizePhone,
+  getPhoneQueryVariants,
   getUserById,
   getUserByFirebaseUid,
+  getUsersByEmail,
   getUserByEmail,
+  getUsersByPhone,
   getUserByPhone,
   findOrCreateFirebaseCustomer,
   createPrivilegedUser,

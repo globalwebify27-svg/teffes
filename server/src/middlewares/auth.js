@@ -25,7 +25,7 @@ const protect = async (req, res, next) => {
       const superadmins = await queryDocs('users', (ref) => ref.where('role', '==', 'superadmin').limit(1));
       let superadmin = superadmins[0] || null;
       if (!superadmin) {
-        superadmin = await getUserByEmail('superadmin@teffes.com');
+        superadmin = await getUserByEmail('superadmin@teffes.com', { roles: ['superadmin', 'admin'] });
       }
       if (!superadmin) {
         const id = 'superadmin_default';
@@ -49,7 +49,7 @@ const protect = async (req, res, next) => {
       const storeadmins = await queryDocs('users', (ref) => ref.where('role', '==', 'storeadmin').limit(1));
       let storeadmin = storeadmins[0] || null;
       if (!storeadmin) {
-        storeadmin = await getUserByEmail('storeadmin@teffes.com');
+        storeadmin = await getUserByEmail('storeadmin@teffes.com', { roles: ['storeadmin'] });
       }
       if (!storeadmin) {
         const id = 'storeadmin_default';
@@ -94,7 +94,10 @@ const protect = async (req, res, next) => {
 
     let user = await getUserById(decoded.id);
     if (!user && decoded.email) {
-      user = await getUserByEmail(decoded.email);
+      user = await getUserByEmail(
+        decoded.email,
+        decoded.role ? { roles: [decoded.role] } : undefined
+      );
     }
     if (!user) {
       return res.status(401).json({ success: false, message: 'User not found' });
@@ -179,7 +182,10 @@ const resolveUserFromJwt = async (token) => {
 
   let user = await getUserById(decoded.id);
   if (!user && decoded.email) {
-    user = await getUserByEmail(decoded.email);
+    user = await getUserByEmail(
+      decoded.email,
+      decoded.role ? { roles: [decoded.role] } : undefined
+    );
   }
   if (!user || user.isActive === false) return null;
   return user;

@@ -60,6 +60,8 @@ const verifyOTPSchema = z.object({
 const adminLoginSchema = z.object({
   email: z.string().email('Invalid email address').toLowerCase(),
   password: z.string().min(8, 'Password must be at least 8 characters'),
+  role: z.string().optional(),
+  portal: z.string().optional(),
 });
 
 const firebaseLoginSchema = z.object({

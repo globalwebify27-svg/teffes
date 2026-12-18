@@ -32,8 +32,8 @@ const protectStaging = async (req, res, next) => {
 
     // Check for demo token fallback (matches original auth.js behavior)
     if (token.startsWith('demo-superadmin-token') || token === 'demo-superadmin-token-001') {
-      user = await getUserByEmail('superadmin@teffes.com');
-      if (!user) user = await getUserByEmail('admin@teffes.com');
+      user = await getUserByEmail('superadmin@teffes.com', { roles: ['superadmin', 'admin'] });
+      if (!user) user = await getUserByEmail('admin@teffes.com', { roles: ['superadmin', 'admin'] });
       if (user) {
         req.user = user;
         return next();
@@ -41,8 +41,8 @@ const protectStaging = async (req, res, next) => {
     }
 
     if (token.startsWith('demo-storeadmin-token') || token === 'demo-storeadmin-token-001') {
-      user = await getUserByEmail('storeadmin@teffes.com');
-      if (!user) user = await getUserByEmail('priya@teffes.com');
+      user = await getUserByEmail('storeadmin@teffes.com', { roles: ['storeadmin'] });
+      if (!user) user = await getUserByEmail('priya@teffes.com', { roles: ['storeadmin'] });
       if (user) {
         req.user = user;
         return next();

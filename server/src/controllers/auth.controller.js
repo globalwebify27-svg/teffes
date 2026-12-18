@@ -4,6 +4,7 @@ const { getDoc, createDoc, updateDoc, deleteDoc, queryDocs } = require('../lib/f
 const {
   getUserById,
   getUserByEmail,
+  getUsersByEmail,
   getUserByPhone,
   normalizePhone,
   findOrCreateFirebaseCustomer,
@@ -191,13 +192,17 @@ const verifyOTPHandler = async (req, res, next) => {
       await updateDoc('otps', cleanPhone, { isUsed: true }).catch(() => {});
     }
 
-    // Find or create customer in Firestore
-    let user = await getUserByPhone(cleanPhone);
+    // Find or create customer in Firestore (strictly role === 'customer')
+    let user = await getUserByPhone(cleanPhone, { roles: ['customer'] });
     const isNewUser = !user;
     const now = new Date().toISOString();
 
     if (!user) {
-      const newUserId = `user_${cleanPhone}`;
+      let newUserId = `user_${cleanPhone}`;
+      const existingAtId = await getDoc('users', newUserId);
+      if (existingAtId && String(existingAtId.role || '').toLowerCase() !== 'customer') {
+        newUserId = `cust_${cleanPhone}_${Date.now()}`;
+      }
       user = {
         id: newUserId,
         _id: newUserId,
@@ -215,6 +220,9 @@ const verifyOTPHandler = async (req, res, next) => {
       };
       await createDoc('users', newUserId, user);
     } else {
+      if (user.isActive === false) {
+        return res.status(403).json({ success: false, message: 'Account is deactivated. Contact customer support.' });
+      }
       await updateDoc('users', user.id || user._id, { isVerified: true, updatedAt: now });
     }
 
@@ -296,30 +304,60 @@ const firebaseLoginHandler = async (req, res, next) => {
  */
 const adminLoginHandler = async (req, res, next) => {
   try {
-    const { email, password } = req.body;
+    const { email, password, role: requestedRole, portal } = req.body;
     if (!email || !password) {
       return res.status(400).json({ success: false, message: 'Email and password are required' });
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    const user = await getUserByEmail(cleanEmail);
+    const rawCandidates = typeof getUsersByEmail === 'function'
+      ? await getUsersByEmail(cleanEmail)
+      : [await getUserByEmail(cleanEmail)].filter(Boolean);
 
-    if (!user) {
+    const allowedRoles = ['superadmin', 'storeadmin', 'admin', 'rider', 'customer'];
+    let candidates = (rawCandidates || []).filter((u) => allowedRoles.includes(u?.role));
+
+    const hintRole = String(requestedRole || portal || '').trim().toLowerCase();
+    if (hintRole) {
+      const roleFilter = hintRole === 'admin' ? ['superadmin', 'storeadmin', 'admin'] : [hintRole];
+      candidates = candidates.filter((u) => roleFilter.includes(String(u.role || '').toLowerCase()));
+    } else {
+      // Staff portal / rider login should prioritize staff accounts over customer records sharing an email
+      const staffCandidates = candidates.filter((u) => u.role !== 'customer');
+      if (staffCandidates.length > 0) {
+        candidates = staffCandidates;
+      }
+    }
+
+    if (candidates.length === 0) {
       return res.status(401).json({ success: false, message: 'Invalid email or password' });
     }
 
-    if (!['superadmin', 'storeadmin', 'admin', 'rider', 'customer'].includes(user.role)) {
-      return res.status(403).json({ success: false, message: 'Unauthorized role' });
+    let matchedActiveUser = null;
+    let matchedDeactivatedUser = null;
+    for (const candidate of candidates) {
+      const isPasswordValid = candidate.password ? await bcrypt.compare(password, candidate.password) : false;
+      if (isPasswordValid) {
+        if (candidate.isActive === false) {
+          matchedDeactivatedUser = candidate;
+        } else {
+          matchedActiveUser = candidate;
+          break;
+        }
+      }
     }
 
-    if (user.isActive === false) {
+    if (!matchedActiveUser && matchedDeactivatedUser) {
       return res.status(403).json({ success: false, message: 'Account is deactivated. Contact support.' });
     }
-
-    const isPasswordValid = user.password ? await bcrypt.compare(password, user.password) : false;
-    if (!isPasswordValid) {
+    if (!matchedActiveUser) {
+      if (candidates.length === 1 && candidates[0].isActive === false) {
+        return res.status(403).json({ success: false, message: 'Account is deactivated. Contact support.' });
+      }
       return res.status(401).json({ success: false, message: 'Invalid email or password' });
     }
+
+    const user = matchedActiveUser;
 
     const { accessToken, refreshToken } = await issueTokenPair(user, res);
 
@@ -599,7 +637,7 @@ const forgotPasswordHandler = async (req, res, next) => {
     }
 
     const normalizedEmail = email.trim().toLowerCase();
-    const user = await getUserByEmail(normalizedEmail);
+    const user = await getUserByEmail(normalizedEmail, { roles: ['superadmin', 'admin'] });
 
     if (!user || !['superadmin', 'admin'].includes(user.role)) {
       return res.status(404).json({
@@ -660,7 +698,7 @@ const resetPasswordHandler = async (req, res, next) => {
     }
 
     const normalizedEmail = email.trim().toLowerCase();
-    const user = await getUserByEmail(normalizedEmail);
+    const user = await getUserByEmail(normalizedEmail, { roles: ['superadmin', 'admin'] });
 
     if (!user || !['superadmin', 'admin'].includes(user.role)) {
       return res.status(404).json({

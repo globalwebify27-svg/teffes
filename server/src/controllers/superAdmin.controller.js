@@ -43,6 +43,49 @@ const {
   filterPlatformOrdersList,
   generateOrdersCsv,
 } = require('../services/dashboardMetrics.service');
+const {
+  getPhoneQueryVariants,
+  normalizePhone,
+} = require('../services/firestore/user.firestore.service');
+
+const normalizeStaffPhone = (rawPhone) => {
+  if (!rawPhone || typeof rawPhone !== 'string') return '';
+  let clean = rawPhone.replace(/[\s\-()]/g, '').trim();
+  if (!clean) return '';
+  if (clean.startsWith('0')) clean = clean.substring(1);
+  if (!clean.startsWith('+') && clean.length === 10) clean = '+91' + clean;
+  return clean;
+};
+
+/**
+ * Checks email and phone uniqueness scoped strictly to a specific role (e.g. 'rider' or 'storeadmin')
+ * so existing customer accounts never block staff provisioning and vice versa.
+ */
+const findRoleScopedConflict = async ({ role, email = '', phone = '', excludeId = null }) => {
+  const targetRole = String(role || '').toLowerCase();
+  const sameRoleUsers = await queryDocs('users', (ref) => ref.where('role', '==', targetRole));
+  const others = (sameRoleUsers || []).filter((u) => !excludeId || String(u.id || u._id) !== String(excludeId));
+
+  const cleanEmail = email ? String(email).toLowerCase().trim() : '';
+  if (cleanEmail) {
+    const emailDup = others.find((u) => String(u.email || '').toLowerCase().trim() === cleanEmail);
+    if (emailDup) return { field: 'email', value: cleanEmail };
+  }
+
+  const cleanPhone10 = phone ? normalizePhone(phone) : '';
+  const variants = new Set(phone ? getPhoneQueryVariants(phone) : []);
+  if (phone) variants.add(normalizeStaffPhone(phone));
+  if (cleanPhone10 || variants.size > 0) {
+    const phoneDup = others.find((u) => {
+      const uRaw = String(u.phone || '').replace(/[\s\-()]/g, '').trim();
+      const u10 = normalizePhone(uRaw);
+      return (cleanPhone10 && u10 && u10 === cleanPhone10) || (uRaw && variants.has(uRaw));
+    });
+    if (phoneDup) return { field: 'phone', value: normalizeStaffPhone(phone) || phone };
+  }
+
+  return null;
+};
 
 const {
   getProducts,
@@ -295,16 +338,16 @@ const createStoreAdmin = async (req, res, next) => {
     }
 
     const emailClean = email.toLowerCase().trim();
-    const existingByEmail = await queryDocs('users', (ref) => ref.where('email', '==', emailClean).limit(1));
-    if (existingByEmail.length > 0) {
-      return res.status(400).json({ success: false, message: `An account with email ${email} already exists.` });
+    const conflict = await findRoleScopedConflict({
+      role: 'storeadmin',
+      email: emailClean,
+      phone,
+    });
+    if (conflict?.field === 'email') {
+      return res.status(400).json({ success: false, message: `A Store Admin account with email ${email} already exists.` });
     }
-
-    if (phone) {
-      const existingByPhone = await queryDocs('users', (ref) => ref.where('phone', '==', phone).limit(1));
-      if (existingByPhone.length > 0) {
-        return res.status(400).json({ success: false, message: `An account with phone ${phone} already exists.` });
-      }
+    if (conflict?.field === 'phone') {
+      return res.status(400).json({ success: false, message: `A Store Admin account with phone ${phone} already exists.` });
     }
 
     const hashedPassword = await bcrypt.hash(password || 'Store@12345', 10);
@@ -362,8 +405,30 @@ const updateStoreAdmin = async (req, res, next) => {
 
     const updates = {};
     if (name) updates.name = name.trim();
-    if (email) updates.email = email.toLowerCase().trim();
-    if (phone) updates.phone = phone.trim();
+    if (email && email.trim()) {
+      const cleanEmail = email.toLowerCase().trim();
+      const emailConflict = await findRoleScopedConflict({
+        role: 'storeadmin',
+        email: cleanEmail,
+        excludeId: id,
+      });
+      if (emailConflict) {
+        return res.status(400).json({ success: false, message: `A Store Admin account with email ${cleanEmail} already exists.` });
+      }
+      updates.email = cleanEmail;
+    }
+    if (phone && phone.trim()) {
+      const cleanPhone = normalizeStaffPhone(phone);
+      const phoneConflict = await findRoleScopedConflict({
+        role: 'storeadmin',
+        phone: cleanPhone,
+        excludeId: id,
+      });
+      if (phoneConflict) {
+        return res.status(400).json({ success: false, message: `A Store Admin account with phone ${cleanPhone} already exists.` });
+      }
+      updates.phone = cleanPhone;
+    }
     if (typeof isActive !== 'undefined') updates.isActive = Boolean(isActive);
 
     const previousStoreId = user.storeId ? String(user.storeId).trim() : '';
@@ -521,18 +586,18 @@ const createRider = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Phone number is required' });
     }
 
-    phone = phone.replace(/[\s\-()]/g, '');
-    if (phone.startsWith('0')) phone = phone.substring(1);
-    if (!phone.startsWith('+') && phone.length === 10) phone = '+91' + phone;
+    phone = normalizeStaffPhone(phone);
 
-    const existingEmail = await queryDocs('users', (ref) => ref.where('email', '==', email).limit(1));
-    if (existingEmail.length > 0) {
-      return res.status(400).json({ success: false, message: `Email ${email} is already registered.` });
+    const conflict = await findRoleScopedConflict({
+      role: 'rider',
+      email,
+      phone,
+    });
+    if (conflict?.field === 'email') {
+      return res.status(400).json({ success: false, message: `Rider email ${email} is already registered.` });
     }
-
-    const existingPhone = await queryDocs('users', (ref) => ref.where('phone', '==', phone).limit(1));
-    if (existingPhone.length > 0) {
-      return res.status(400).json({ success: false, message: `Phone number ${phone} is already registered.` });
+    if (conflict?.field === 'phone') {
+      return res.status(400).json({ success: false, message: `Rider phone number ${phone} is already registered.` });
     }
 
     let storeName = 'Ranchi Kishore Ganj';
@@ -598,16 +663,28 @@ const updateRider = async (req, res, next) => {
 
     const updates = {};
     if (name && name.trim()) updates.name = name.trim();
-    if (email && email.trim()) updates.email = email.toLowerCase().trim();
+    if (email && email.trim()) {
+      const cleanEmail = email.toLowerCase().trim();
+      const emailConflict = await findRoleScopedConflict({
+        role: 'rider',
+        email: cleanEmail,
+        excludeId: id,
+      });
+      if (emailConflict) {
+        return res.status(400).json({ success: false, message: `Rider email ${cleanEmail} is already registered.` });
+      }
+      updates.email = cleanEmail;
+    }
 
     if (phone && phone.trim()) {
-      let cleanPhone = phone.replace(/[\s\-()]/g, '');
-      if (cleanPhone.startsWith('0')) cleanPhone = cleanPhone.substring(1);
-      if (!cleanPhone.startsWith('+') && cleanPhone.length === 10) cleanPhone = '+91' + cleanPhone;
-
-      const existingPhone = await queryDocs('users', (ref) => ref.where('phone', '==', cleanPhone).limit(1));
-      if (existingPhone.length > 0 && existingPhone[0].id !== id) {
-        return res.status(400).json({ success: false, message: `Phone number ${cleanPhone} is already registered.` });
+      const cleanPhone = normalizeStaffPhone(phone);
+      const phoneConflict = await findRoleScopedConflict({
+        role: 'rider',
+        phone: cleanPhone,
+        excludeId: id,
+      });
+      if (phoneConflict) {
+        return res.status(400).json({ success: false, message: `Rider phone number ${cleanPhone} is already registered.` });
       }
       updates.phone = cleanPhone;
     }
